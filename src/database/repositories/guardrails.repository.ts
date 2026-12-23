@@ -34,6 +34,36 @@ export interface UserAlias {
   createdAt: number;
 }
 
+export interface UserSocialLimitRecord {
+  userJid: string;
+  userName: string | null;
+  hourlyLimit: number; // 0 = unlimited / VIP
+  notes: string;
+  updatedAt: number;
+}
+
+export interface UserInteractionAggregate {
+  userJid: string;
+  userName: string;
+  lastHourInteractions: number;
+  todayInteractions: number;
+  weekInteractions: number;
+  totalInteractions: number;
+  todayCommands: number;
+  blockedCommandsToday: number;
+  totalGroupMessages: number;
+  lastInteractionAt: number | null;
+}
+
+export interface UserInteractionSummary extends UserInteractionAggregate {
+  isAdmin: boolean;
+  effectiveLimit: number; // 0 = unlimited / VIP / admin
+  hasCustomLimit: boolean;
+  customLimit: number | null;
+  notes: string;
+  batteryLevel: 'normal' | 'tired_humor' | 'low_patience' | 'very_brief' | 'exhausted' | 'blocked';
+}
+
 export class GuardrailsRepository {
   constructor(private db: Database) {}
 
@@ -370,6 +400,218 @@ export class GuardrailsRepository {
     stmt.run(beforeTimestamp);
   }
 
+  public resetUserSocialBattery(userJid: string, sinceTimestamp: number): number {
+    const stmt = this.db.sqlite.prepare(`
+      DELETE FROM social_battery_logs WHERE user_jid = ? AND timestamp >= ?
+    `);
+    const info = stmt.run(userJid, sinceTimestamp);
+    return Number(info.changes ?? 0);
+  }
+
+  // ============================================================
+  // 6b. Límites Personalizados de Batería Social (user_social_limits)
+  // ============================================================
+
+  public setUserSocialLimit(
+    userJid: string,
+    hourlyLimit: number,
+    userName?: string | null,
+    notes: string = ''
+  ): UserSocialLimitRecord {
+    const now = Date.now();
+    const cleanJid = userJid.trim();
+    const cleanLimit = Math.max(0, Math.min(500, Math.round(hourlyLimit)));
+    const cleanName = userName && userName.trim() ? userName.trim() : null;
+    const cleanNotes = (notes || '').trim().slice(0, 200);
+
+    this.db.sqlite
+      .prepare(`
+        INSERT INTO user_social_limits (user_jid, user_name, hourly_limit, notes, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(user_jid) DO UPDATE SET
+          user_name = COALESCE(excluded.user_name, user_social_limits.user_name),
+          hourly_limit = excluded.hourly_limit,
+          notes = excluded.notes,
+          updated_at = excluded.updated_at
+      `)
+      .run(cleanJid, cleanName, cleanLimit, cleanNotes, now);
+
+    return this.getUserSocialLimit(cleanJid)!;
+  }
+
+  public getUserSocialLimit(userJid: string): UserSocialLimitRecord | null {
+    const row = this.db.sqlite
+      .prepare(`
+        SELECT user_jid as userJid, user_name as userName, hourly_limit as hourlyLimit,
+               notes, updated_at as updatedAt
+        FROM user_social_limits
+        WHERE user_jid = ?
+        LIMIT 1
+      `)
+      .get(userJid) as any;
+    if (!row) return null;
+    return {
+      userJid: String(row.userJid),
+      userName: row.userName ? String(row.userName) : null,
+      hourlyLimit: Number(row.hourlyLimit),
+      notes: String(row.notes || ''),
+      updatedAt: Number(row.updatedAt)
+    };
+  }
+
+  public listUserSocialLimits(): UserSocialLimitRecord[] {
+    const rows = this.db.sqlite
+      .prepare(`
+        SELECT user_jid as userJid, user_name as userName, hourly_limit as hourlyLimit,
+               notes, updated_at as updatedAt
+        FROM user_social_limits
+        ORDER BY updated_at DESC
+      `)
+      .all() as any[];
+    return rows.map((r) => ({
+      userJid: String(r.userJid),
+      userName: r.userName ? String(r.userName) : null,
+      hourlyLimit: Number(r.hourlyLimit),
+      notes: String(r.notes || ''),
+      updatedAt: Number(r.updatedAt)
+    }));
+  }
+
+  public deleteUserSocialLimit(userJid: string): boolean {
+    const info = this.db.sqlite
+      .prepare('DELETE FROM user_social_limits WHERE user_jid = ?')
+      .run(userJid.trim());
+    return Number(info.changes ?? 0) > 0;
+  }
+
+  public getRecentCommandAudits(limit: number = 30): CommandAuditEntry[] {
+    const rows = this.db.sqlite
+      .prepare(`
+        SELECT id, user_jid as userJid, user_name as userName, user_phone as userPhone,
+               group_jid as groupJid, command, timestamp, result, block_reason as blockReason
+        FROM command_audit_log
+        ORDER BY timestamp DESC
+        LIMIT ?
+      `)
+      .all(limit) as any[];
+    return rows.map((r) => ({
+      id: String(r.id),
+      userJid: String(r.userJid),
+      userName: String(r.userName || 'Usuario'),
+      userPhone: String(r.userPhone || ''),
+      groupJid: String(r.groupJid || ''),
+      command: String(r.command || ''),
+      timestamp: Number(r.timestamp),
+      result: r.result === 'blocked' ? 'blocked' : 'allowed',
+      blockReason: r.blockReason ? String(r.blockReason) : undefined
+    }));
+  }
+
+  public getUserInteractionAggregates(
+    now: number,
+    startOfTodayMs: number
+  ): UserInteractionAggregate[] {
+    const oneHourAgo = now - 3600 * 1000;
+    const sevenDaysAgo = now - 7 * 24 * 3600 * 1000;
+
+    const map = new Map<string, UserInteractionAggregate>();
+    const ensure = (jid: string, nameHint?: string | null): UserInteractionAggregate => {
+      let entry = map.get(jid);
+      if (!entry) {
+        entry = {
+          userJid: jid,
+          userName: (nameHint && nameHint.trim()) || jid.split('@')[0] || 'Usuario',
+          lastHourInteractions: 0,
+          todayInteractions: 0,
+          weekInteractions: 0,
+          totalInteractions: 0,
+          todayCommands: 0,
+          blockedCommandsToday: 0,
+          totalGroupMessages: 0,
+          lastInteractionAt: null
+        };
+        map.set(jid, entry);
+      } else if (nameHint && nameHint.trim() && entry.userName === jid.split('@')[0]) {
+        entry.userName = nameHint.trim();
+      }
+      return entry;
+    };
+
+    // 1. Names from birthdays
+    const bdayRows = this.db.sqlite
+      .prepare(`SELECT user_jid as jid, user_name as name FROM birthdays WHERE user_name IS NOT NULL AND user_name != ''`)
+      .all() as Array<{ jid: string; name: string }>;
+    for (const r of bdayRows) ensure(r.jid, r.name);
+
+    // 2. Group message counts + latest sender name
+    const msgRows = this.db.sqlite
+      .prepare(`
+        SELECT sender_jid as jid, MAX(sender_name) as name, COUNT(*) as cnt
+        FROM messages
+        WHERE sender_jid IS NOT NULL AND sender_jid != ''
+        GROUP BY sender_jid
+      `)
+      .all() as Array<{ jid: string; name: string; cnt: number }>;
+    for (const r of msgRows) {
+      const e = ensure(r.jid, r.name);
+      e.totalGroupMessages = Number(r.cnt || 0);
+      if (r.name && r.name.trim()) e.userName = r.name.trim();
+    }
+
+    // 3. Social battery interactions
+    const socRows = this.db.sqlite
+      .prepare(`
+        SELECT
+          user_jid as jid,
+          SUM(CASE WHEN timestamp >= ? THEN 1 ELSE 0 END) as hour_cnt,
+          SUM(CASE WHEN timestamp >= ? THEN 1 ELSE 0 END) as today_cnt,
+          SUM(CASE WHEN timestamp >= ? THEN 1 ELSE 0 END) as week_cnt,
+          COUNT(*) as total_cnt,
+          MAX(timestamp) as last_ts
+        FROM social_battery_logs
+        GROUP BY user_jid
+      `)
+      .all(oneHourAgo, startOfTodayMs, sevenDaysAgo) as any[];
+    for (const r of socRows) {
+      const e = ensure(String(r.jid));
+      e.lastHourInteractions = Number(r.hour_cnt || 0);
+      e.todayInteractions = Number(r.today_cnt || 0);
+      e.weekInteractions = Number(r.week_cnt || 0);
+      e.totalInteractions = Number(r.total_cnt || 0);
+      e.lastInteractionAt = r.last_ts ? Number(r.last_ts) : e.lastInteractionAt;
+    }
+
+    // 4. Command audit counts today
+    const cmdRows = this.db.sqlite
+      .prepare(`
+        SELECT
+          user_jid as jid,
+          MAX(user_name) as name,
+          SUM(CASE WHEN timestamp >= ? THEN 1 ELSE 0 END) as today_cmd,
+          SUM(CASE WHEN timestamp >= ? AND result = 'blocked' THEN 1 ELSE 0 END) as blocked_today,
+          MAX(timestamp) as last_ts
+        FROM command_audit_log
+        GROUP BY user_jid
+      `)
+      .all(startOfTodayMs, startOfTodayMs) as any[];
+    for (const r of cmdRows) {
+      const e = ensure(String(r.jid), r.name ? String(r.name) : null);
+      e.todayCommands = Number(r.today_cmd || 0);
+      e.blockedCommandsToday = Number(r.blocked_today || 0);
+      const ts = r.last_ts ? Number(r.last_ts) : null;
+      if (ts && (!e.lastInteractionAt || ts > e.lastInteractionAt)) {
+        e.lastInteractionAt = ts;
+      }
+    }
+
+    // 5. Ensure users with custom limits always appear
+    for (const lim of this.listUserSocialLimits()) {
+      ensure(lim.userJid, lim.userName);
+    }
+
+    return Array.from(map.values());
+  }
+
   // ============================================================
   // 7. Apodos y Palabras de Activación (user_aliases)
   // ============================================================
@@ -452,6 +694,7 @@ export class GuardrailsRepository {
       'admin_users',
       'authorized_groups',
       'user_aliases',
+      'user_social_limits',
       'birthdays',
       'user_statistics',
       'messages',

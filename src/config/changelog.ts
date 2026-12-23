@@ -12,22 +12,35 @@ export interface ReleaseNote {
 }
 
 export const CURRENT_VERSION: ReleaseNote = {
-  version: '2.3.0',
+  version: '2.4.0',
   date: '23/12/2026',
-  title: 'Voces ultra naturales (Opus directo sin pérdida) y escucha real de notas de voz',
+  title: 'Panel de Usuarios, actividad e límites individuales de batería social',
   broadcast: true,
   highlights: [
-    'Calidad de voz mejorada al máximo: ahora usa Opus directo de Microsoft Edge sin doble compresión en modo Natural (y MP3 96 kbps -> Opus 64 kbps en filtros), más el nombre oficial SSML de Vivepop',
-    '6 voces nuevas agregadas al selector: 4 voces V2 Multilingües ultra naturales (Andrew, Brian, Ava, Emma) + 2 rioplatenses de Uruguay (Mateo y Valentina)',
-    'Escucha real de notas de voz entrantes: ahora transcribe siempre con Groq Whisper (gratis) o Gemini STT (si aplica), incluso si las respuestas en audio están apagadas, y responde directo a lo que dijiste'
+    'Nueva pestaña "Usuarios y Límites" en el panel web para ver cómo interactúa cada persona con Mequetrefe (última hora, hoy, 7 días, total, comandos recientes y mensajes en grupo)',
+    'Límites individuales por hora editables desde modal (incluye opción VIP Ilimitado = 0, presets 15/25/40 y nota opcional), con escalado proporcional de los mensajes de cansancio',
+    'Botón "Recargar" por usuario para reiniciar su batería social al instante y editor del límite global por hora'
   ],
   fixes: [
-    'Respuestas con voz activadas por defecto cuando le mandan un audio o lo piden con /voz (las charlas de texto siguen siendo texto)',
-    'Corregida la regla del prompt que hacía que Mequetrefe dijera "no tengo oídos" ante audios transcriptos y agregado soporte de reuploadRequest al descargar medias de Baileys'
+    'Las interacciones del Administrador ahora también se registran en analítica sin aplicarle límite'
   ]
 };
 
 export const CHANGELOG_HISTORY: ReleaseNote[] = [
+  {
+    version: '2.3.0',
+    date: '23/12/2026',
+    title: 'Voces ultra naturales (Opus directo sin pérdida) y escucha real de notas de voz',
+    highlights: [
+      'Calidad de voz mejorada al máximo: ahora usa Opus directo de Microsoft Edge sin doble compresión en modo Natural (y MP3 96 kbps -> Opus 64 kbps en filtros), más el nombre oficial SSML de Vivepop',
+      '6 voces nuevas agregadas al selector: 4 voces V2 Multilingües ultra naturales (Andrew, Brian, Ava, Emma) + 2 rioplatenses de Uruguay (Mateo y Valentina)',
+      'Escucha real de notas de voz entrantes: ahora transcribe siempre con Groq Whisper (gratis) o Gemini STT (si aplica), incluso si las respuestas en audio están apagadas, y responde directo a lo que dijiste'
+    ],
+    fixes: [
+      'Respuestas con voz activadas por defecto cuando le mandan un audio o lo piden con /voz (las charlas de texto siguen siendo texto)',
+      'Corregida la regla del prompt que hacía que Mequetrefe dijera "no tengo oídos" ante audios transcriptos y agregado soporte de reuploadRequest al descargar medias de Baileys'
+    ]
+  },
   {
     version: '2.2.3',
     date: '23/12/2026',

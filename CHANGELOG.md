@@ -4,6 +4,17 @@ Todas las novedades, mejoras y correcciones del bot de WhatsApp para grupos.
 
 ---
 
+## [v2.4.0] - 2026-12-23
+### ✨ Novedades y Mejoras
+- **Sección `👥 Usuarios y Límites` en el panel web:** Vista completa de actividad por participante (batería social de la última hora con barra visual, interacciones hoy/7d/total, comandos ejecutados/bloqueados, mensajes de grupo, última interacción y tabla de auditoría de comandos recientes).
+- **Límites individuales de batería social (`user_social_limits`):** Modal `#modal-user-limit` para asignar a cada usuario un tope por hora personalizado (`1..500`, o **`0 = Ilimitado VIP`**), notas opcionales y escalado proporcional de los niveles de humor/cansancio (`40%`, `65%`, `85%`, `100%`).
+- **Control en vivo:** Botón **🔋 Recargar** para restaurar la batería social de un usuario al instante y editor del límite global por hora (`POST /api/users/default-limit`).
+
+### 🔧 Correcciones
+- Las interacciones del Administrador se registran en `social_battery_logs` para reflejarse en métricas sin bloquear ni limitar al Admin.
+
+---
+
 ## [v2.3.0] - 2026-12-23
 ### ✨ Novedades y Mejoras
 - **Audio de calidad de estudio (Opus directo sin pérdida):** En modo `natural`, Bot-EVV pide `webm-24khz-16bit-mono-opus` a Microsoft Edge y lo remuxea a OGG con `-c:a copy` (0% doble compresión), y usa `96 kbps MP3 -> 64k Opus (-application audio)` para filtros y fallback.

@@ -1,7 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { GuardrailsRepository, GroupJoinRequest, CommandAuditEntry, UserAlias } from '../database/repositories/guardrails.repository.js';
-import { getTodayCordoba } from '../utils/date.js';
+import type {
+  GuardrailsRepository,
+  GroupJoinRequest,
+  CommandAuditEntry,
+  UserAlias,
+  UserSocialLimitRecord,
+  UserInteractionSummary
+} from '../database/repositories/guardrails.repository.js';
+import { getTodayCordoba, getStartOfTodayCordobaMs } from '../utils/date.js';
 
 export type SpontaneousIntent = 'greeting' | 'congrats' | 'support' | 'topic_hook' | 'banter';
 
@@ -15,6 +22,7 @@ const DEFAULT_INTENT_COOLDOWNS_MS: Record<Exclude<SpontaneousIntent, 'greeting'>
 export interface SocialBatteryResult {
   allowed: boolean;
   count: number;
+  limit?: number;
   level: 'normal' | 'tired_humor' | 'low_patience' | 'very_brief' | 'exhausted' | 'blocked';
   finalMessage?: string;
   personalityDirective?: string;
@@ -204,81 +212,225 @@ export class GuardrailsService {
   }
 
   // ============================================================
-  // 3. Límite de Preguntas / Batería Social (15/h por usuario)
+  // 3. Límite de Preguntas / Batería Social (configurable global y por usuario)
   // ============================================================
+
+  public getDefaultSocialBatteryLimit(): number {
+    const raw = parseInt(this.guardrailsRepo.getConfig('social_battery_limit', '15'), 10);
+    if (!Number.isFinite(raw) || raw < 1) return 15;
+    return Math.min(500, raw);
+  }
+
+  public setDefaultSocialBatteryLimit(limit: number): number {
+    const clamped = Math.max(1, Math.min(500, Math.round(limit)));
+    this.guardrailsRepo.setConfig('social_battery_limit', String(clamped));
+    return clamped;
+  }
+
+  public getEffectiveSocialBatteryLimit(userJid: string): {
+    limit: number;
+    hasCustomLimit: boolean;
+    customLimit: number | null;
+    notes: string;
+  } {
+    if (this.isAdmin(userJid)) {
+      return { limit: 0, hasCustomLimit: false, customLimit: null, notes: '' };
+    }
+    const custom = this.guardrailsRepo.getUserSocialLimit(userJid);
+    if (custom) {
+      return {
+        limit: custom.hourlyLimit,
+        hasCustomLimit: true,
+        customLimit: custom.hourlyLimit,
+        notes: custom.notes
+      };
+    }
+    return {
+      limit: this.getDefaultSocialBatteryLimit(),
+      hasCustomLimit: false,
+      customLimit: null,
+      notes: ''
+    };
+  }
+
+  public setUserSocialLimit(
+    userJid: string,
+    hourlyLimit: number,
+    userName?: string | null,
+    notes?: string
+  ): UserSocialLimitRecord {
+    return this.guardrailsRepo.setUserSocialLimit(userJid, hourlyLimit, userName, notes);
+  }
+
+  public deleteUserSocialLimit(userJid: string): boolean {
+    return this.guardrailsRepo.deleteUserSocialLimit(userJid);
+  }
+
+  public resetUserSocialBattery(userJid: string): number {
+    const oneHourAgo = Date.now() - 3600 * 1000;
+    return this.guardrailsRepo.resetUserSocialBattery(userJid, oneHourAgo);
+  }
+
+  private computeBatteryLevel(
+    count: number,
+    limit: number
+  ): SocialBatteryResult['level'] {
+    if (limit === 0) return 'normal';
+    if (count > limit) return 'blocked';
+    if (count === limit) return 'exhausted';
+    const pct = count / limit;
+    if (pct >= 0.85) return 'very_brief';
+    if (pct >= 0.65) return 'low_patience';
+    if (pct >= 0.40) return 'tired_humor';
+    return 'normal';
+  }
+
+  public getUserInteractionsOverview(now: number = Date.now()): {
+    defaultLimit: number;
+    users: UserInteractionSummary[];
+    recentCommands: CommandAuditEntry[];
+    summary: {
+      activeLastHour: number;
+      activeToday: number;
+      customLimitsCount: number;
+      exhaustedUsersCount: number;
+    };
+  } {
+    const defaultLimit = this.getDefaultSocialBatteryLimit();
+    const startOfToday = getStartOfTodayCordobaMs(new Date(now));
+    const aggregates = this.guardrailsRepo.getUserInteractionAggregates(now, startOfToday);
+    const customList = this.guardrailsRepo.listUserSocialLimits();
+    const customByJid = new Map(customList.map((c) => [c.userJid, c]));
+
+    const users: UserInteractionSummary[] = aggregates.map((agg) => {
+      const admin = this.isAdmin(agg.userJid);
+      const custom = customByJid.get(agg.userJid);
+      const effectiveLimit = admin ? 0 : custom ? custom.hourlyLimit : defaultLimit;
+      const batteryLevel = this.computeBatteryLevel(agg.lastHourInteractions, effectiveLimit);
+      return {
+        ...agg,
+        isAdmin: admin,
+        effectiveLimit,
+        hasCustomLimit: Boolean(custom),
+        customLimit: custom ? custom.hourlyLimit : null,
+        notes: custom?.notes || '',
+        batteryLevel
+      };
+    });
+
+    users.sort((a, b) => {
+      if (b.lastHourInteractions !== a.lastHourInteractions) {
+        return b.lastHourInteractions - a.lastHourInteractions;
+      }
+      if (b.todayInteractions !== a.todayInteractions) {
+        return b.todayInteractions - a.todayInteractions;
+      }
+      if (b.totalInteractions !== a.totalInteractions) {
+        return b.totalInteractions - a.totalInteractions;
+      }
+      return b.totalGroupMessages - a.totalGroupMessages;
+    });
+
+    return {
+      defaultLimit,
+      users,
+      recentCommands: this.guardrailsRepo.getRecentCommandAudits(30),
+      summary: {
+        activeLastHour: users.filter((u) => u.lastHourInteractions > 0).length,
+        activeToday: users.filter((u) => u.todayInteractions > 0 || u.todayCommands > 0).length,
+        customLimitsCount: customList.length,
+        exhaustedUsersCount: users.filter(
+          (u) => u.batteryLevel === 'exhausted' || u.batteryLevel === 'blocked'
+        ).length
+      }
+    };
+  }
 
   public checkSocialBattery(userJid: string, _userName: string): SocialBatteryResult {
     const now = Date.now();
 
-    // Administradores quedan exentos de límite de batería social
+    // Administradores quedan exentos de límite de batería social (se registra para analítica)
     if (this.isAdmin(userJid)) {
-      return { allowed: true, count: 0, level: 'normal' };
+      this.guardrailsRepo.recordSocialInteraction(userJid, now);
+      return { allowed: true, count: 0, limit: 0, level: 'normal' };
     }
 
+    const { limit: effectiveLimit } = this.getEffectiveSocialBatteryLimit(userJid);
     const oneHourAgo = now - 3600 * 1000;
-    // Obtener cantidad de interacciones en la última hora antes de esta
     const previousCount = this.guardrailsRepo.getSocialInteractionCount(userJid, oneHourAgo);
     const currentCount = previousCount + 1;
 
     // Registrar interacción
     this.guardrailsRepo.recordSocialInteraction(userJid, now);
 
-    // Si supera 15: silencio absoluto
-    if (currentCount > 15) {
+    // Usuario con límite personalizado 0 (VIP / Ilimitado)
+    if (effectiveLimit === 0) {
+      return {
+        allowed: true,
+        count: currentCount,
+        limit: 0,
+        level: 'normal'
+      };
+    }
+
+    const level = this.computeBatteryLevel(currentCount, effectiveLimit);
+
+    if (level === 'blocked') {
       return {
         allowed: false,
         count: currentCount,
+        limit: effectiveLimit,
         level: 'blocked'
       };
     }
 
-    // Interacción 15: última respuesta antes del apagón por 1 hora
-    if (currentCount === 15) {
+    if (level === 'exhausted') {
       return {
         allowed: true,
         count: currentCount,
+        limit: effectiveLimit,
         level: 'exhausted',
         finalMessage: 'Nos vemos dentro de una hora, che. Mi batería social necesita recargarse 🔋😴'
       };
     }
 
-    // Interacciones 13 y 14: respuesta muy breve y cansada
-    if (currentCount >= 13) {
+    if (level === 'very_brief') {
       return {
         allowed: true,
         count: currentCount,
+        limit: effectiveLimit,
         level: 'very_brief',
         personalityDirective:
           'BATERÍA SOCIAL MUY BAJA (13-14): Estás exhausto de tanto hablar con esta misma persona pero mantén la simpatía. Responde de forma muy breve, amigable y con sueño (máximo 5 a 10 palabras), ej: "me duermo parado amigo, dame un ratito 🔋😴".'
       };
     }
 
-    // Interacciones 10 a 12: mostrar claramente menor paciencia
-    if (currentCount >= 10) {
+    if (level === 'low_patience') {
       return {
         allowed: true,
         count: currentCount,
+        limit: effectiveLimit,
         level: 'low_patience',
         personalityDirective:
           'BATERÍA SOCIAL BAJA (10-12): Mostrá cansancio con humor sano y picardía (ej: "che me vas a fundir las neuronas hoy 😂", "pará un toque crack 🔋"). Breve, simpático y directo, sin agresividad.'
       };
     }
 
-    // Interacciones 6 a 9: comenzar a mostrar cansancio con humor
-    if (currentCount >= 6) {
+    if (level === 'tired_humor') {
       return {
         allowed: true,
         count: currentCount,
+        limit: effectiveLimit,
         level: 'tired_humor',
         personalityDirective:
           'BATERÍA SOCIAL MEDIA (6-9): Mantené la charla con buena onda y humor tranquilo; si suma, tirá un comentario simpático sobre que venís charlando seguido hoy, sin inventar promesas ni comidas.'
       };
     }
 
-    // Interacciones 1 a 5: normal
     return {
       allowed: true,
       count: currentCount,
+      limit: effectiveLimit,
       level: 'normal'
     };
   }

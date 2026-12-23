@@ -697,6 +697,7 @@ export function renderMainDashboardHtml(params: {
   hasPairing?: boolean;
   hasCustomProviders?: boolean;
   hasVoice?: boolean;
+  hasUsers?: boolean;
 }): string {
   const {
     snap,
@@ -707,7 +708,8 @@ export function renderMainDashboardHtml(params: {
     hasGroups = false,
     hasPairing = false,
     hasCustomProviders = false,
-    hasVoice = false
+    hasVoice = false,
+    hasUsers = false
   } = params;
   const badgeClass =
     snap.state === 'CONNECTED'
@@ -773,6 +775,7 @@ export function renderMainDashboardHtml(params: {
         ${hasManagement ? '<button id="nav-group" type="button" class="nav-btn" data-view="group">🎂 Cumpleaños y Apodos</button>' : ''}
         ${hasManagement ? '<button id="nav-memories" type="button" class="nav-btn" data-view="memories">🧠 Memoria RAG</button>' : ''}
         ${hasVoice ? '<button id="nav-voice" type="button" class="nav-btn" data-view="voice">🎙️ Voz y Audios</button>' : ''}
+        ${hasUsers ? '<button id="nav-users" type="button" class="nav-btn" data-view="users">👥 Usuarios y Límites</button>' : ''}
       </nav>
 
       <div class="sidebar-foot">
@@ -1371,6 +1374,130 @@ export function renderMainDashboardHtml(params: {
       : ''
   }
 
+  ${
+    hasUsers
+      ? `<!-- VISTA 8: USUARIOS Y LÍMITES DE BATERÍA SOCIAL -->
+  <template id="users-view-tpl">
+    <section id="view-users" class="view-panel" role="tabpanel" aria-labelledby="nav-users">
+      <header class="page-head">
+        <div>
+          <h2>Usuarios y Límites de Respuesta</h2>
+          <p class="muted small">Monitoreá cómo interactúa cada persona con Mequetrefe y asigná márgenes individuales antes de que se canse.</p>
+        </div>
+        <div class="toolbar">
+          <input id="users-search" type="text" placeholder="Buscar por nombre o JID..." style="max-width:240px;" aria-label="Buscar usuario" />
+          <button id="btn-open-add-user-limit" class="btn small-btn" type="button">+ Asignar límite</button>
+          <button id="btn-refresh-users" class="btn secondary small-btn" type="button">↻ Actualizar</button>
+        </div>
+      </header>
+
+      <div class="kpi-grid">
+        <div class="kpi-card kpi-green">
+          <div class="kpi-top"><span class="kpi-title">Activos última hora</span><span class="badge ok">En vivo</span></div>
+          <span id="usr-kpi-hour" class="kpi-big">—</span>
+          <span class="sub">Personas que hablaron con el bot hace &lt; 60 min</span>
+        </div>
+        <div class="kpi-card kpi-green">
+          <div class="kpi-top"><span class="kpi-title">Interactuaron hoy</span></div>
+          <span id="usr-kpi-today" class="kpi-big">—</span>
+          <span class="sub">Menciones directas o comandos hoy (Córdoba)</span>
+        </div>
+        <div class="kpi-card kpi-green">
+          <div class="kpi-top"><span class="kpi-title">Límites personalizados</span></div>
+          <span id="usr-kpi-custom" class="kpi-big">—</span>
+          <span id="usr-kpi-exhausted" class="sub">—</span>
+        </div>
+        <div class="kpi-card" style="border:1px solid var(--border-strong);">
+          <div class="kpi-top"><span class="kpi-title">Límite global / hora</span></div>
+          <div style="display:flex;gap:8px;align-items:center;margin-top:4px;">
+            <input type="number" id="usr-default-limit" min="1" max="500" value="15" style="max-width:96px;" aria-label="Límite global por hora" />
+            <button id="btn-save-default-limit" class="btn small-btn" type="button">Guardar</button>
+          </div>
+          <span class="sub">Aplica a usuarios sin límite individual (Admins siempre ∞)</span>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Actividad y Batería Social por Usuario</h3>
+        <div class="table-wrap scroll" style="max-height:460px;">
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th>Usuario</th>
+                <th>Batería social (última hora)</th>
+                <th>Actividad (Hoy / 7d / Total)</th>
+                <th>Comandos hoy</th>
+                <th>Última vez</th>
+                <th>Acciones</th>
+              </tr>
+            </thead>
+            <tbody id="users-interactions-body"><tr><td colspan="6" class="muted">Cargando...</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Auditoría de Comandos Recientes</h3>
+        <div class="table-wrap scroll" style="max-height:280px;">
+          <table class="tbl">
+            <thead><tr><th>Hora</th><th>Usuario</th><th>Comando</th><th>Resultado</th><th>Detalle</th></tr></thead>
+            <tbody id="users-commands-body"><tr><td colspan="5" class="muted">Cargando...</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </template>
+
+  <!-- MODAL 3: Editar límite de batería social individual -->
+  <div id="modal-user-limit" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-user-limit-title">
+    <form id="form-user-limit" class="modal-box">
+      <div class="modal-head">
+        <h3 id="modal-user-limit-title">Configurar límite individual</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-user-limit" aria-label="Cerrar">×</button>
+      </div>
+      <div class="modal-body">
+        <label class="field" for="ul-picker">
+          <span>Elegir de usuarios conocidos (opcional)</span>
+          <select id="ul-picker"><option value="">— Seleccionar o cargar JID abajo —</option></select>
+        </label>
+        <div class="grid-2">
+          <label class="field" for="ul-name">
+            <span>Nombre visible</span>
+            <input type="text" id="ul-name" placeholder="Ej: Nattalia" maxlength="120" />
+          </label>
+          <label class="field" for="ul-jid">
+            <span>JID / Teléfono</span>
+            <input type="text" id="ul-jid" required placeholder="5493510000000@s.whatsapp.net" maxlength="120" />
+          </label>
+        </div>
+        <label class="field" for="ul-limit">
+          <span>Respuestas por hora antes de cansarse (<strong>0 = Ilimitado VIP</strong>)</span>
+          <input type="number" id="ul-limit" min="0" max="500" required value="25" />
+        </label>
+        <div class="toolbar">
+          <button type="button" class="btn secondary small-btn" data-ul-preset="15">15 (Default)</button>
+          <button type="button" class="btn secondary small-btn" data-ul-preset="25">25 / hora</button>
+          <button type="button" class="btn secondary small-btn" data-ul-preset="40">40 / hora</button>
+          <button type="button" class="btn secondary small-btn" data-ul-preset="0">∞ Ilimitado (VIP)</button>
+        </div>
+        <label class="field" for="ul-notes">
+          <span>Nota (opcional)</span>
+          <input type="text" id="ul-notes" placeholder="Ej: Hace muy buen uso del bot" maxlength="200" />
+        </label>
+        <div class="info-box">Las fases de humor/cansancio escalan proporcionalmente al límite (ej: con 30/h recién empieza a cansarse en la pregunta 12).</div>
+      </div>
+      <div class="modal-foot">
+        <button type="button" id="btn-ul-delete" class="btn danger small-btn hidden">Quitar límite custom</button>
+        <div class="toolbar">
+          <button type="button" class="btn secondary small-btn" data-close-modal="modal-user-limit">Cancelar</button>
+          <button type="submit" class="btn small-btn">Guardar límite</button>
+        </div>
+      </div>
+    </form>
+  </div>`
+      : ''
+  }
+
   <!-- MODAL 1: Editar límites de proveedores integrados (Groq / Gemini / Embeddings / Meta AI) -->
   <div id="modal-builtin-limits" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-builtin-title">
     <form id="form-builtin-limits" class="modal-box">
@@ -1577,14 +1704,20 @@ export function renderMainDashboardHtml(params: {
     const hasGroups = ${JSON.stringify(hasGroups)};
     const hasCustomProviders = ${JSON.stringify(hasCustomProviders)};
     const hasVoice = ${JSON.stringify(hasVoice)};
+    const hasUsers = ${JSON.stringify(hasUsers)};
 
-    // Mount Voice panel inside main-area so tab switching works uniformly
-    if (hasVoice) {
-      const tpl = document.getElementById('voice-view-tpl');
+    // Mount Voice & Users panels inside main-area so tab switching works uniformly
+    {
       const mainArea = document.querySelector('.main-area');
-      if (tpl && mainArea) {
-        mainArea.appendChild(tpl.content.cloneNode(true));
-        tpl.remove();
+      if (mainArea) {
+        if (hasVoice) {
+          const tpl = document.getElementById('voice-view-tpl');
+          if (tpl) { mainArea.appendChild(tpl.content.cloneNode(true)); tpl.remove(); }
+        }
+        if (hasUsers) {
+          const utpl = document.getElementById('users-view-tpl');
+          if (utpl) { mainArea.appendChild(utpl.content.cloneNode(true)); utpl.remove(); }
+        }
       }
     }
 
@@ -3153,6 +3286,246 @@ export function renderMainDashboardHtml(params: {
       });
 
       loadVoiceSettings();
+    }
+
+    // --- View 8: Users & Individual Social Battery Limits ---
+    if (hasUsers) {
+      let cachedUsers = [];
+      const userModal = document.getElementById('modal-user-limit');
+
+      function closeUserModal() {
+        if (userModal) userModal.classList.add('hidden');
+      }
+      if (userModal) {
+        userModal.addEventListener('click', (e) => {
+          if (e.target === userModal) closeUserModal();
+        });
+        userModal.querySelectorAll('[data-close-modal="modal-user-limit"]').forEach(btn => {
+          btn.addEventListener('click', closeUserModal);
+        });
+        userModal.querySelectorAll('[data-ul-preset]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            document.getElementById('ul-limit').value = btn.dataset.ulPreset;
+          });
+        });
+      }
+
+      function openUserLimitModal(user) {
+        const picker = document.getElementById('ul-picker');
+        picker.innerHTML = '<option value="">— Seleccionar o cargar JID abajo —</option>' +
+          cachedUsers.filter(u => !u.isAdmin).map(u =>
+            '<option value="' + escText(u.userJid) + '">' + escText(u.userName) + ' (' + escText(u.userJid.split('@')[0]) + ')</option>'
+          ).join('');
+        const delBtn = document.getElementById('btn-ul-delete');
+        if (user) {
+          document.getElementById('modal-user-limit-title').textContent = 'Límite para ' + (user.userName || user.userJid);
+          document.getElementById('ul-jid').value = user.userJid;
+          document.getElementById('ul-name').value = user.userName || '';
+          document.getElementById('ul-limit').value = user.hasCustomLimit ? user.customLimit : user.effectiveLimit;
+          document.getElementById('ul-notes').value = user.notes || '';
+          picker.value = user.userJid;
+          delBtn.classList.toggle('hidden', !user.hasCustomLimit);
+        } else {
+          document.getElementById('modal-user-limit-title').textContent = 'Asignar límite individual';
+          document.getElementById('ul-jid').value = '';
+          document.getElementById('ul-name').value = '';
+          document.getElementById('ul-limit').value = 25;
+          document.getElementById('ul-notes').value = '';
+          picker.value = '';
+          delBtn.classList.add('hidden');
+        }
+        userModal.classList.remove('hidden');
+      }
+
+      document.getElementById('ul-picker').addEventListener('change', (e) => {
+        const u = cachedUsers.find(x => x.userJid === e.target.value);
+        if (u) {
+          document.getElementById('ul-jid').value = u.userJid;
+          document.getElementById('ul-name').value = u.userName || '';
+          document.getElementById('ul-limit').value = u.hasCustomLimit ? u.customLimit : u.effectiveLimit;
+          document.getElementById('ul-notes').value = u.notes || '';
+          document.getElementById('btn-ul-delete').classList.toggle('hidden', !u.hasCustomLimit);
+        }
+      });
+
+      function renderUsersTable() {
+        const body = document.getElementById('users-interactions-body');
+        if (!body) return;
+        const q = (document.getElementById('users-search').value || '').trim().toLowerCase();
+        const filtered = q
+          ? cachedUsers.filter(u =>
+              (u.userName || '').toLowerCase().includes(q) ||
+              (u.userJid || '').toLowerCase().includes(q) ||
+              (u.notes || '').toLowerCase().includes(q)
+            )
+          : cachedUsers;
+
+        if (filtered.length === 0) {
+          body.innerHTML = '<tr><td colspan="6" class="muted">Sin usuarios registrados con ese filtro.</td></tr>';
+          return;
+        }
+
+        const levelLabels = {
+          normal: { txt: 'Normal', cls: 'ok', color: '#22c55e' },
+          tired_humor: { txt: 'Cansándose', cls: 'warn', color: '#eab308' },
+          low_patience: { txt: 'Poca paciencia', cls: 'warn', color: '#f97316' },
+          very_brief: { txt: 'Muy breve', cls: 'err', color: '#ef4444' },
+          exhausted: { txt: 'Exhausta', cls: 'err', color: '#ef4444' },
+          blocked: { txt: 'Silenciado 1h', cls: 'err', color: '#dc2626' }
+        };
+
+        body.innerHTML = filtered.map(u => {
+          const tags = [];
+          if (u.isAdmin) tags.push('<span class="badge ok" style="margin-left:4px;">Admin ∞</span>');
+          else if (u.hasCustomLimit && u.customLimit === 0) tags.push('<span class="badge ok" style="margin-left:4px;">VIP ∞</span>');
+          else if (u.hasCustomLimit) tags.push('<span class="pill pill-custom" style="margin-left:4px;">Custom</span>');
+
+          const isUnlim = u.isAdmin || u.effectiveLimit === 0;
+          const lvl = isUnlim
+            ? { txt: 'Ilimitado', cls: 'ok', color: '#3b82f6' }
+            : (levelLabels[u.batteryLevel] || levelLabels.normal);
+          const pct = isUnlim
+            ? (u.lastHourInteractions > 0 ? 25 : 0)
+            : Math.min(100, Math.round((u.lastHourInteractions / Math.max(1, u.effectiveLimit)) * 100));
+          const ratioText = isUnlim
+            ? (u.lastHourInteractions + ' / ∞')
+            : (u.lastHourInteractions + ' / ' + u.effectiveLimit);
+
+          const noteHtml = u.notes ? '<span class="sub">💬 ' + escText(u.notes) + '</span>' : '';
+          const actCell =
+            '<strong>' + u.todayInteractions + '</strong> hoy · ' + u.weekInteractions + ' (7d) · ' + u.totalInteractions + ' total' +
+            '<span class="sub">' + u.totalGroupMessages + ' msgs en grupo</span>';
+          const cmdCell = u.todayCommands + (u.blockedCommandsToday > 0 ? ' <span class="st-err">(' + u.blockedCommandsToday + ' bloq)</span>' : '');
+          const lastStr = u.lastInteractionAt ? fmtTime(u.lastInteractionAt) : '—';
+
+          const btns = [];
+          if (!u.isAdmin) {
+            btns.push('<button type="button" class="btn secondary small-btn" data-edit-ul="' + escText(u.userJid) + '">⚙️ Límite</button>');
+            if (u.lastHourInteractions > 0) {
+              btns.push('<button type="button" class="btn secondary small-btn" data-reset-bat="' + escText(u.userJid) + '" title="Recargar batería social ahora">🔋 Recargar</button>');
+            }
+            if (u.hasCustomLimit) {
+              btns.push('<button type="button" class="btn danger small-btn" data-del-ul="' + escText(u.userJid) + '">Restablecer</button>');
+            }
+          } else {
+            btns.push('<span class="muted small">Exento</span>');
+          }
+
+          return '<tr>' +
+            '<td><strong>' + escText(u.userName) + '</strong>' + tags.join('') + '<span class="sub">' + escText(u.userJid) + '</span>' + noteHtml + '</td>' +
+            '<td style="min-width:170px;">' +
+              '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;"><strong>' + ratioText + '</strong><span class="badge ' + lvl.cls + '">' + escText(lvl.txt) + '</span></div>' +
+              '<div class="kpi-bar" style="margin-top:5px;"><div class="kpi-bar-fill" style="width:' + pct + '%;background:' + lvl.color + ';"></div></div>' +
+            '</td>' +
+            '<td>' + actCell + '</td>' +
+            '<td>' + cmdCell + '</td>' +
+            '<td style="white-space:nowrap;">' + escText(lastStr) + '</td>' +
+            '<td><div style="display:flex;gap:5px;flex-wrap:wrap;">' + btns.join('') + '</div></td>' +
+          '</tr>';
+        }).join('');
+
+        body.querySelectorAll('[data-edit-ul]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const found = cachedUsers.find(x => x.userJid === btn.dataset.editUl);
+            if (found) openUserLimitModal(found);
+          });
+        });
+        body.querySelectorAll('[data-reset-bat]').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            const res = await fetch('/api/users/reset-battery', {
+              method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+              body: JSON.stringify({ userJid: btn.dataset.resetBat })
+            });
+            showToast(res.ok ? 'Batería social recargada al 100%' : 'Error recargando batería', res.ok ? 'ok' : 'err');
+            if (res.ok) loadUserInteractions();
+          });
+        });
+        body.querySelectorAll('[data-del-ul]').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            const res = await fetch('/api/users/limits?userJid=' + encodeURIComponent(btn.dataset.delUl), { method: 'DELETE' });
+            showToast(res.ok ? 'Límite restablecido al global' : 'Error quitando límite', res.ok ? 'ok' : 'err');
+            if (res.ok) loadUserInteractions();
+          });
+        });
+      }
+
+      async function loadUserInteractions() {
+        try {
+          const res = await fetch('/api/users/interactions', { headers: { Accept: 'application/json' } });
+          if (!res.ok) return;
+          const d = await res.json();
+          cachedUsers = d.users || [];
+          const sum = d.summary || {};
+          document.getElementById('usr-kpi-hour').textContent = String(sum.activeLastHour ?? 0);
+          document.getElementById('usr-kpi-today').textContent = String(sum.activeToday ?? 0);
+          document.getElementById('usr-kpi-custom').textContent = String(sum.customLimitsCount ?? 0);
+          document.getElementById('usr-kpi-exhausted').textContent = (sum.exhaustedUsersCount ?? 0) + ' agotados/silenciados ahora';
+          document.getElementById('usr-default-limit').value = d.defaultLimit ?? 15;
+          renderUsersTable();
+
+          const cmds = d.recentCommands || [];
+          document.getElementById('users-commands-body').innerHTML = cmds.length === 0
+            ? '<tr><td colspan="5" class="muted">Sin comandos registrados todavía.</td></tr>'
+            : cmds.map(c =>
+                '<tr><td style="white-space:nowrap;">' + escText(fmtTime(c.timestamp)) + '</td>' +
+                '<td><strong>' + escText(c.userName) + '</strong><span class="sub">' + escText(c.userPhone) + '</span></td>' +
+                '<td><code>' + escText(c.command) + '</code></td>' +
+                '<td class="' + (c.result === 'allowed' ? 'st-ok' : 'st-err') + '">' + escText(c.result) + '</td>' +
+                '<td>' + escText(c.blockReason || '—') + '</td></tr>'
+              ).join('');
+        } catch {}
+      }
+
+      document.getElementById('users-search').addEventListener('input', renderUsersTable);
+      document.getElementById('btn-refresh-users').addEventListener('click', loadUserInteractions);
+      document.getElementById('btn-open-add-user-limit').addEventListener('click', () => openUserLimitModal(null));
+      document.getElementById('btn-save-default-limit').addEventListener('click', async () => {
+        const limit = Number(document.getElementById('usr-default-limit').value);
+        const res = await fetch('/api/users/default-limit', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ limit })
+        });
+        showToast(res.ok ? ('Límite global actualizado a ' + limit + '/hora') : 'Valor inválido (1..500)', res.ok ? 'ok' : 'err');
+        if (res.ok) loadUserInteractions();
+      });
+
+      document.getElementById('form-user-limit').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const rawJid = document.getElementById('ul-jid').value.trim();
+        const normalizedJid = rawJid.includes('@') ? rawJid : (rawJid.replace(/\D/g, '') + '@s.whatsapp.net');
+        const payload = {
+          userJid: normalizedJid,
+          userName: document.getElementById('ul-name').value.trim() || null,
+          hourlyLimit: Number(document.getElementById('ul-limit').value),
+          notes: document.getElementById('ul-notes').value.trim()
+        };
+        const res = await fetch('/api/users/limits', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) {
+          closeUserModal();
+          showToast(payload.hourlyLimit === 0 ? 'Usuario configurado como VIP ilimitado' : ('Límite guardado: ' + payload.hourlyLimit + '/hora'), 'ok');
+          loadUserInteractions();
+        } else {
+          showToast('Error: ' + (data.error || 'inválido'), 'err');
+        }
+      });
+
+      document.getElementById('btn-ul-delete').addEventListener('click', async () => {
+        const jid = document.getElementById('ul-jid').value.trim();
+        if (!jid) return;
+        const res = await fetch('/api/users/limits?userJid=' + encodeURIComponent(jid), { method: 'DELETE' });
+        if (res.ok) {
+          closeUserModal();
+          showToast('Límite personalizado eliminado', 'ok');
+          loadUserInteractions();
+        }
+      });
+
+      loadUserInteractions();
+      setInterval(loadUserInteractions, 20000);
     }
   </script>
 </body>

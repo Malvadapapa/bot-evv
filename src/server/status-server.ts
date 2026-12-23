@@ -190,6 +190,16 @@ export interface StatusServerConfig {
     voiceRate?: number;
     voicePitchHz?: number;
   }) => Promise<Buffer>;
+  getUserInteractions?: () => unknown;
+  setUserSocialLimit?: (input: {
+    userJid: string;
+    userName?: string | null;
+    hourlyLimit: number;
+    notes?: string;
+  }) => unknown;
+  deleteUserSocialLimit?: (userJid: string) => boolean;
+  resetUserSocialBattery?: (userJid: string) => number;
+  setDefaultSocialLimit?: (limit: number) => number;
 }
 
 const configPatchSchema = z
@@ -237,6 +247,21 @@ const ttsPreviewSchema = z.object({
   voiceFx: z.enum(['natural', 'robot', 'chipmunk', 'giant', 'radio', 'alien']).optional(),
   voiceRate: z.number().min(0.8).max(1.35).optional(),
   voicePitchHz: z.number().int().min(-30).max(30).optional()
+});
+
+const userLimitSchema = z.object({
+  userJid: z.string().trim().min(5).max(120),
+  userName: z.string().trim().max(120).nullable().optional(),
+  hourlyLimit: z.number().int().min(0).max(500),
+  notes: z.string().trim().max(200).optional().default('')
+});
+
+const userJidBodySchema = z.object({
+  userJid: z.string().trim().min(5).max(120)
+});
+
+const defaultLimitBodySchema = z.object({
+  limit: z.number().int().min(1).max(500)
 });
 
 const promptSaveSchema = z.object({
@@ -549,7 +574,8 @@ export class StatusServer {
       hasGroups: Boolean(this.config.listGroups && this.config.setGroupPaused),
       hasPairing: Boolean(this.config.onRequestPairingCode),
       hasCustomProviders: Boolean(this.config.listCustomProviders && this.config.upsertCustomProvider),
-      hasVoice: Boolean(this.config.previewTts && this.config.getConfig)
+      hasVoice: Boolean(this.config.previewTts && this.config.getConfig),
+      hasUsers: Boolean(this.config.getUserInteractions && this.config.setUserSocialLimit)
     });
   }
 
@@ -736,6 +762,64 @@ export class StatusServer {
       } catch (err: any) {
         return this.sendJson(res, 500, { error: err?.message || 'Error generando vista previa de audio' });
       }
+    }
+
+    // --- API: User Interactions & Individual Social Battery Limits ---
+    if (method === 'GET' && pathname === '/api/users/interactions') {
+      if (!this.config.getUserInteractions) return this.sendJson(res, 404, { error: 'Not configured' });
+      return this.sendJson(res, 200, this.config.getUserInteractions());
+    }
+
+    if (pathname === '/api/users/limits') {
+      if (method === 'POST') {
+        if (!this.config.setUserSocialLimit) return this.sendJson(res, 404, { error: 'Not configured' });
+        let body: unknown;
+        try {
+          body = await this.readJsonBody(req);
+        } catch {
+          return this.sendJson(res, 400, { error: 'JSON inválido' });
+        }
+        const parsed = userLimitSchema.safeParse(body);
+        if (!parsed.success) {
+          return this.sendJson(res, 400, { error: 'Límite de usuario inválido (0 = ilimitado, o 1..500)' });
+        }
+        const saved = this.config.setUserSocialLimit(parsed.data);
+        return this.sendJson(res, 200, { ok: true, limit: saved });
+      }
+      if (method === 'DELETE') {
+        if (!this.config.deleteUserSocialLimit) return this.sendJson(res, 404, { error: 'Not configured' });
+        const userJid = url.searchParams.get('userJid') || '';
+        if (!userJid) return this.sendJson(res, 400, { error: 'userJid requerido' });
+        return this.sendJson(res, 200, { ok: this.config.deleteUserSocialLimit(userJid) });
+      }
+    }
+
+    if (method === 'POST' && pathname === '/api/users/reset-battery') {
+      if (!this.config.resetUserSocialBattery) return this.sendJson(res, 404, { error: 'Not configured' });
+      let body: unknown;
+      try {
+        body = await this.readJsonBody(req);
+      } catch {
+        return this.sendJson(res, 400, { error: 'JSON inválido' });
+      }
+      const parsed = userJidBodySchema.safeParse(body);
+      if (!parsed.success) return this.sendJson(res, 400, { error: 'userJid inválido' });
+      const cleared = this.config.resetUserSocialBattery(parsed.data.userJid);
+      return this.sendJson(res, 200, { ok: true, cleared });
+    }
+
+    if (method === 'POST' && pathname === '/api/users/default-limit') {
+      if (!this.config.setDefaultSocialLimit) return this.sendJson(res, 404, { error: 'Not configured' });
+      let body: unknown;
+      try {
+        body = await this.readJsonBody(req);
+      } catch {
+        return this.sendJson(res, 400, { error: 'JSON inválido' });
+      }
+      const parsed = defaultLimitBodySchema.safeParse(body);
+      if (!parsed.success) return this.sendJson(res, 400, { error: 'Límite global inválido (1..500)' });
+      const limit = this.config.setDefaultSocialLimit(parsed.data.limit);
+      return this.sendJson(res, 200, { ok: true, defaultLimit: limit });
     }
 
     // --- API: Dynamic Custom AI Providers ---

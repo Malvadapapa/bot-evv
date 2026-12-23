@@ -245,4 +245,13 @@ CREATE TABLE IF NOT EXISTS ai_custom_providers (
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ai_custom_providers_order ON ai_custom_providers(enabled DESC, is_paid ASC, priority ASC);
+
+-- 21. Límites personalizados de batería social por usuario (hourly_limit = 0 significa ilimitado/VIP)
+CREATE TABLE IF NOT EXISTS user_social_limits (
+  user_jid TEXT PRIMARY KEY,
+  user_name TEXT,
+  hourly_limit INTEGER NOT NULL,
+  notes TEXT NOT NULL DEFAULT '',
+  updated_at INTEGER NOT NULL
+);
 `;

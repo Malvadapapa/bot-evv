@@ -748,6 +748,12 @@ const statusServer = new StatusServer({
     });
     return oggBuffer;
   },
+  getUserInteractions: () => guardrailsService.getUserInteractionsOverview(),
+  setUserSocialLimit: (input) =>
+    guardrailsService.setUserSocialLimit(input.userJid, input.hourlyLimit, input.userName, input.notes),
+  deleteUserSocialLimit: (userJid) => guardrailsService.deleteUserSocialLimit(userJid),
+  resetUserSocialBattery: (userJid) => guardrailsService.resetUserSocialBattery(userJid),
+  setDefaultSocialLimit: (limit) => guardrailsService.setDefaultSocialBatteryLimit(limit),
   listPrompts: () => promptConfigService.listAll(),
   savePrompt: (key, value) => (isPromptKey(key) ? promptConfigService.set(key, value) : null),
   resetPrompts: (key) => (key && isPromptKey(key) ? promptConfigService.reset(key) : promptConfigService.reset()),
