@@ -1,4 +1,5 @@
 import type { BotStatusSnapshot } from './status-server.js';
+import { CURRENT_VERSION } from '../config/changelog.js';
 
 export function escapeHtml(value: string): string {
   return String(value ?? '')
@@ -151,12 +152,38 @@ export function baseDashboardStyles(): string {
 
     /* Main Content */
     .main-area {
-      padding: 22px 26px 40px;
+      padding: 18px 26px 40px;
       max-width: 1320px;
       width: 100%;
       display: flex;
       flex-direction: column;
       gap: 16px;
+    }
+    .top-version-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 8px 14px;
+      border-radius: 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 0.82rem;
+    }
+    .top-version-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .version-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 0.76rem;
+      background: #172554;
+      color: #93c5fd;
+      border: 1px solid #2563eb;
+      font-variant-numeric: tabular-nums;
     }
     .view-panel {
       display: none;
@@ -721,7 +748,7 @@ export function renderMainDashboardHtml(params: {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Mequetrefe — Panel v2.0</title>
+  <title>Mequetrefe — Panel v${escapeHtml(CURRENT_VERSION.version)}</title>
   <noscript><meta http-equiv="refresh" content="5" /></noscript>
   <style>${baseDashboardStyles()}</style>
 </head>
@@ -735,7 +762,7 @@ export function renderMainDashboardHtml(params: {
           <h1>🐶 Mequetrefe</h1>
           <span id="state-badge" class="badge ${badgeClass}">${escapeHtml(snap.state)}</span>
         </div>
-        <span class="muted small">Panel de control v2.0</span>
+        <span class="muted small">Panel de control <span id="header-version-badge" class="version-pill" style="margin-left:4px;">v${escapeHtml(CURRENT_VERSION.version)}</span></span>
       </div>
 
       <nav class="nav-list" role="navigation" aria-label="Secciones del panel">
@@ -755,6 +782,15 @@ export function renderMainDashboardHtml(params: {
     </aside>
 
     <main class="main-area">
+      <header class="top-version-bar" aria-label="Versión activa de Mequetrefe">
+        <div class="top-version-left">
+          <strong>🐶 Mequetrefe</strong>
+          <span id="top-version-badge" class="version-pill">v${escapeHtml(CURRENT_VERSION.version)}</span>
+          <span class="muted small">${escapeHtml(CURRENT_VERSION.date)} · ${escapeHtml(CURRENT_VERSION.title)}</span>
+        </div>
+        <span id="top-state-badge" class="badge ${badgeClass}">${escapeHtml(snap.state)}</span>
+      </header>
+
       <!-- VISTA 1: ESTADO Y QR -->
       <section id="view-status" class="view-panel active" role="tabpanel" aria-labelledby="nav-status">
         <header class="page-head">
@@ -1636,6 +1672,21 @@ export function renderMainDashboardHtml(params: {
         const badge = document.getElementById('state-badge');
         badge.textContent = d.state;
         badge.className = 'badge ' + badgeClassFor(d.state);
+        const topBadge = document.getElementById('top-state-badge');
+        if (topBadge) {
+          topBadge.textContent = d.state;
+          topBadge.className = 'badge ' + badgeClassFor(d.state);
+        }
+        if (d.version) {
+          const vText = 'v' + d.version;
+          const hv = document.getElementById('header-version-badge');
+          const tv = document.getElementById('top-version-badge');
+          if (hv) hv.textContent = vText;
+          if (tv) tv.textContent = vText;
+          if (document.title !== 'Mequetrefe — Panel ' + vText) {
+            document.title = 'Mequetrefe — Panel ' + vText;
+          }
+        }
         const num = d.botNumber || '—';
         const up = d.uptimeFormatted || '—';
         document.getElementById('st-number').textContent = num;

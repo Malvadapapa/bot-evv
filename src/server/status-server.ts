@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import QRCode from 'qrcode';
 import { z } from 'zod';
 import type { ModelCatalogResult } from '../services/model-catalog.service.js';
+import { CURRENT_VERSION } from '../config/changelog.js';
 import type {
   PublicCustomAIProvider,
   UpsertCustomProviderInput
@@ -511,6 +512,7 @@ export class StatusServer {
       : null;
     const svg = snap.state === 'WAITING_QR' ? await this.renderQrSvg(snap.currentQr) : '';
     return {
+      version: CURRENT_VERSION.version,
       state: snap.state,
       uptimeMs: Math.max(0, Date.now() - snap.startedAt),
       uptimeFormatted: formatDuration(Date.now() - snap.startedAt),

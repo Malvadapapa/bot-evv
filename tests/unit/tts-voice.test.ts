@@ -28,6 +28,7 @@ import { CommandService } from '../../src/services/command.service.js';
 import { AIService } from '../../src/services/ai.service.js';
 import { EventHandler } from '../../src/bot/event-handler.js';
 import { StatusServer } from '../../src/server/status-server.js';
+import { CURRENT_VERSION } from '../../src/config/changelog.js';
 
 test('WhatsApp Voice Notes (Edge Neural TTS, Vivepop Filters, Audio Context & Dashboard)', async (t) => {
   await t.test('1. generateSecMsGecV2 matches exact Edge v2 token format and Vivepop Python output', () => {
@@ -269,6 +270,14 @@ test('WhatsApp Voice Notes (Edge Neural TTS, Vivepop Filters, Audio Context & Da
       assert.ok(html.includes('voice-fx-grid'));
       assert.ok(html.includes('voiceAllowPaidApi'));
       assert.ok(html.includes('voiceAdminBypassQuota'));
+      assert.ok(html.includes(`id="header-version-badge" class="version-pill" style="margin-left:4px;">v${CURRENT_VERSION.version}<`));
+      assert.ok(html.includes(`id="top-version-badge" class="version-pill">v${CURRENT_VERSION.version}<`));
+
+      const stRes = await fetch(`${baseUrl}/status?format=json`, {
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }
+      });
+      const stData = (await stRes.json()) as any;
+      assert.equal(stData.version, CURRENT_VERSION.version);
     } finally {
       await server.stop();
     }

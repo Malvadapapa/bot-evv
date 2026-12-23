@@ -12,21 +12,32 @@ export interface ReleaseNote {
 }
 
 export const CURRENT_VERSION: ReleaseNote = {
-  version: '2.2.2',
+  version: '2.2.3',
   date: '23/12/2026',
-  title: 'Control de cuota paga en audios y prioridad total para el Administrador',
+  title: 'Versión en vivo visible en el header y barra superior del panel web',
   broadcast: true,
   highlights: [
-    'Si se agota la cuota gratuita de la API, los pedidos de audio responden automáticamente con texto para no consumir Gemini',
-    'Nuevos switches en la pestaña "Voz y Audios": permitir audios con API paga (Gemini) y responder siempre al Administrador incluso con cuota de Gemini',
-    'Fallback de transcripción de audio entrante vía Gemini STT cuando el Administrador lo requiere o se habilita API paga'
+    'El dashboard ahora muestra la versión activa en la pestaña del navegador, el sidebar y una barra superior visible en todas las secciones, actualizándose automáticamente tras cada deploy'
   ],
   fixes: [
-    'Protección anti-gasto innecesario en respuestas y transcripciones de voz cuando la cuota gratis no está disponible'
+    'Reemplazado el texto estático "Panel v2.0" por la versión dinámica real de Mequetrefe'
   ]
 };
 
 export const CHANGELOG_HISTORY: ReleaseNote[] = [
+  {
+    version: '2.2.2',
+    date: '23/12/2026',
+    title: 'Control de cuota paga en audios y prioridad total para el Administrador',
+    highlights: [
+      'Si se agota la cuota gratuita de la API, los pedidos de audio responden automáticamente con texto para no consumir Gemini',
+      'Nuevos switches en la pestaña "Voz y Audios": permitir audios con API paga (Gemini) y responder siempre al Administrador incluso con cuota de Gemini',
+      'Fallback de transcripción de audio entrante vía Gemini STT cuando el Administrador lo requiere o se habilita API paga'
+    ],
+    fixes: [
+      'Protección anti-gasto innecesario en respuestas y transcripciones de voz cuando la cuota gratis no está disponible'
+    ]
+  },
   {
     version: '2.2.1',
     date: '23/12/2026',

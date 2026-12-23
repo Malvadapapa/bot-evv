@@ -4,6 +4,12 @@ Todas las novedades, mejoras y correcciones del bot de WhatsApp para grupos.
 
 ---
 
+## [v2.2.3] - 2026-12-23
+### ✨ Novedades y Mejoras
+- **Versión dinámica en el header del panel:** Ahora se muestra `vX.Y.Z` en el `<title>`, en el sidebar (`#header-version-badge`) y en una barra superior visible en todas las pestañas (`#top-version-badge`), actualizándose en vivo desde `/api/qr-svg` y `/status?format=json`.
+
+---
+
 ## [v2.2.2] - 2026-12-23
 ### ✨ Novedades y Mejoras
 - **Control de cuota paga en audios (`Voz y Audios`):** Nuevo toggle `voiceAllowPaidApi` (apagado por defecto) para elegir si se permiten respuestas y transcripciones de audio usando Gemini cuando se agota la cuota gratuita. Si está apagado, Mequetrefe responde con **texto** para proteger el saldo.
