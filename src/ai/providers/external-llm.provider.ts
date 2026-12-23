@@ -1,7 +1,7 @@
 import type { AIProvider, ChatMessage, GenerateReplyOptions, ProviderReplyWithMeta } from '../types.js';
 import { ProviderError, parseRetryAfterMs } from '../types.js';
 import { buildSystemPrompt } from '../../config/character.js';
-import { formatChatHistoryEntry } from '../../utils/chat-format.js';
+import { formatChatHistoryEntry, stripLeadingBotPrefix } from '../../utils/chat-format.js';
 
 export type ExternalProviderType = 'groq' | 'together' | 'openrouter';
 
@@ -92,10 +92,17 @@ export class ExternalLLMProvider implements AIProvider {
 
     const windowSize = options?.maxHistoryMessages ?? this.defaultHistoryWindow;
     for (const msg of history.slice(-windowSize)) {
-      messages.push({
-        role: msg.role === 'assistant' ? 'assistant' : 'user',
-        content: formatChatHistoryEntry(msg)
-      });
+      if (msg.role === 'assistant') {
+        messages.push({
+          role: 'assistant',
+          content: stripLeadingBotPrefix(msg.text)
+        });
+      } else {
+        messages.push({
+          role: 'user',
+          content: formatChatHistoryEntry(msg)
+        });
+      }
     }
 
     messages.push({

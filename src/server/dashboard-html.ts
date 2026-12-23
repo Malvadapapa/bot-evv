@@ -377,6 +377,42 @@ export function baseDashboardStyles(): string {
     .switch input:checked + .switch-track::after { transform: translateX(20px); }
     .switch input:focus-visible + .switch-track { outline: 2px solid var(--focus); outline-offset: 2px; }
 
+    /* Large Traffic-Light Consumption Cards */
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .kpi-card {
+      background: var(--surface);
+      border: 2px solid #22c55e;
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25);
+    }
+    .kpi-card.kpi-green { border: 2px solid #22c55e; }
+    .kpi-card.kpi-yellow { border: 2px solid #eab308; }
+    .kpi-card.kpi-red { border: 2px solid #ef4444; }
+    .kpi-card.kpi-black {
+      border: 3px solid #000000;
+      background: #020617;
+      box-shadow: 0 0 0 1px #64748b, 0 10px 24px rgba(0, 0, 0, 0.45);
+    }
+    .kpi-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .kpi-title { font-size: 0.78rem; font-weight: 700; color: #cbd5e1; text-transform: uppercase; letter-spacing: 0.03em; }
+    .kpi-big { font-size: 1.55rem; font-weight: 800; color: #f8fafc; line-height: 1.15; }
+    .kpi-bar { width: 100%; height: 7px; border-radius: 999px; background: #1e293b; overflow: hidden; margin-top: 4px; }
+    .kpi-bar-fill { height: 100%; border-radius: 999px; background: #22c55e; transition: width 0.25s ease; }
+    .kpi-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 0.78rem; color: var(--text-muted); align-items: center; }
+    .active-prov-banner {
+      display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+      background: #0f2544; border: 1px solid #2563eb; border-radius: 12px; padding: 11px 14px; font-size: 0.86rem;
+    }
+    .chart-wrap { width: 100%; overflow-x: auto; background: var(--surface-soft); border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
+    .chart-legend { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 8px; font-size: 0.79rem; color: #cbd5e1; }
+    .chart-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
+    @media (max-width: 1100px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 640px) { .kpi-grid { grid-template-columns: 1fr; } }
+
     /* Master-Detail Prompts */
     .prompt-list { display: flex; flex-direction: column; gap: 6px; max-height: 560px; overflow-y: auto; padding-right: 2px; }
     .prompt-item {
@@ -860,11 +896,58 @@ export function renderMainDashboardHtml(params: {
           </div>
         </header>
 
-        <div class="grid-4">
-          <div class="stat"><span class="label">Groq (Gratis)</span><span id="kpi-groq-calls" class="value">—</span><span id="kpi-groq-tokens" class="sub">—</span></div>
-          <div class="stat"><span class="label">Gemini Chat / Fallback</span><span id="kpi-gem-calls" class="value">—</span><span id="kpi-gem-cost" class="sub">—</span></div>
-          <div class="stat"><span class="label">Gemini Embeddings</span><span id="kpi-gem-emb-calls" class="value">—</span><span id="kpi-gem-emb-sub" class="sub">—</span></div>
-          <div class="stat"><span class="label">Fallbacks / Errores</span><span id="kpi-errors" class="value">—</span><span id="kpi-err-detail" class="sub">—</span></div>
+        <div class="active-prov-banner">
+          <div><strong>Último proveedor respondiendo:</strong> <span id="last-active-prov">Sin datos recientes</span></div>
+          <div class="kpi-legend">
+            <span>🟢 Lejos del límite</span>
+            <span>🟡 Estresado</span>
+            <span>🔴 Por acabarse</span>
+            <span>⚫ Hizo fallback</span>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <div id="kpi-card-groq" class="kpi-card kpi-green">
+            <div class="kpi-top"><span class="kpi-title">Groq · Primario Gratis</span><span id="kpi-badge-groq" class="badge ok">Sano</span></div>
+            <span id="kpi-groq-calls" class="kpi-big">—</span>
+            <div class="kpi-bar"><div id="kpi-bar-groq" class="kpi-bar-fill" style="width:0%"></div></div>
+            <span id="kpi-groq-tokens" class="sub">—</span>
+          </div>
+          <div id="kpi-card-gem" class="kpi-card kpi-green">
+            <div class="kpi-top"><span class="kpi-title">Gemini Chat · Fallback</span><span id="kpi-badge-gem" class="badge ok">Sano</span></div>
+            <span id="kpi-gem-calls" class="kpi-big">—</span>
+            <div class="kpi-bar"><div id="kpi-bar-gem" class="kpi-bar-fill" style="width:0%"></div></div>
+            <span id="kpi-gem-cost" class="sub">—</span>
+          </div>
+          <div id="kpi-card-emb" class="kpi-card kpi-green">
+            <div class="kpi-top"><span class="kpi-title">Gemini Embeddings</span><span id="kpi-badge-emb" class="badge ok">Sano</span></div>
+            <span id="kpi-gem-emb-calls" class="kpi-big">—</span>
+            <div class="kpi-bar"><div id="kpi-bar-emb" class="kpi-bar-fill" style="width:0%"></div></div>
+            <span id="kpi-gem-emb-sub" class="sub">—</span>
+          </div>
+          <div id="kpi-card-meta" class="kpi-card kpi-green">
+            <div class="kpi-top"><span class="kpi-title">Meta AI / Fallbacks</span><span id="kpi-badge-meta" class="badge ok">Sano</span></div>
+            <span id="kpi-errors" class="kpi-big">—</span>
+            <div class="kpi-bar"><div id="kpi-bar-meta" class="kpi-bar-fill" style="width:0%"></div></div>
+            <span id="kpi-err-detail" class="sub">—</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>📈 Uso por Proveedor en el Tiempo (Run Chart)</h3>
+            <span class="muted small">Comparativa de llamadas: Groq vs Gemini vs Meta AI vs Local</span>
+          </div>
+          <div class="chart-wrap">
+            <svg id="providers-run-chart" viewBox="0 0 840 240" style="width:100%;height:auto;display:block;" role="img" aria-label="Gráfico de llamadas por proveedor en el tiempo"></svg>
+          </div>
+          <div class="chart-legend">
+            <span><span class="chart-dot" style="background:#3b82f6;"></span>Groq (gratis)</span>
+            <span><span class="chart-dot" style="background:#f59e0b;"></span>Gemini (pago)</span>
+            <span><span class="chart-dot" style="background:#a855f7;"></span>Meta AI Bridge</span>
+            <span><span class="chart-dot" style="background:#22c55e;"></span>Embeddings Local</span>
+            <span><span class="chart-dot" style="background:#ef4444;"></span>Fallbacks</span>
+          </div>
         </div>
 
         <div class="split-2">
@@ -1497,6 +1580,100 @@ export function renderMainDashboardHtml(params: {
 
     // --- View 3: AI Metrics ---
     if (hasMetrics) {
+      function applyKpiState(cardId, badgeId, barId, state, pct, labelText) {
+        const card = document.getElementById(cardId);
+        const badge = document.getElementById(badgeId);
+        const bar = document.getElementById(barId);
+        if (card) card.className = 'kpi-card kpi-' + state;
+        const badgeMap = { green: 'ok', yellow: 'warn', red: 'err', black: 'neutral' };
+        if (badge) {
+          badge.className = 'badge ' + (badgeMap[state] || 'neutral');
+          badge.textContent = labelText;
+          if (state === 'black') {
+            badge.style.background = '#000';
+            badge.style.color = '#f8fafc';
+            badge.style.border = '1px solid #64748b';
+          } else {
+            badge.style.background = '';
+            badge.style.color = '';
+            badge.style.border = '';
+          }
+        }
+        const barColorMap = { green: '#22c55e', yellow: '#eab308', red: '#ef4444', black: '#64748b' };
+        if (bar) {
+          bar.style.width = Math.max(0, Math.min(100, pct)) + '%';
+          bar.style.background = barColorMap[state] || '#22c55e';
+        }
+      }
+
+      function computeCapState(used, cap, hasFallback, hasStressError) {
+        if (hasFallback) return { state: 'black', label: 'Fallback', pct: cap > 0 ? (used / cap) * 100 : 100 };
+        if (cap > 0) {
+          const pct = (used / cap) * 100;
+          if (pct >= 85) return { state: 'red', label: 'Por acabarse', pct };
+          if (pct >= 50 || hasStressError) return { state: 'yellow', label: 'Estresado', pct };
+          return { state: 'green', label: 'Lejos límite', pct };
+        }
+        if (hasStressError) return { state: 'yellow', label: 'Estresado', pct: 60 };
+        return { state: 'green', label: 'Sano', pct: used > 0 ? Math.min(35, 10 + used) : 0 };
+      }
+
+      function renderRunChart(series) {
+        const svg = document.getElementById('providers-run-chart');
+        if (!svg) return;
+        const list = Array.isArray(series) ? series : [];
+        if (list.length === 0) {
+          svg.innerHTML = '<text x="420" y="120" fill="#94a3b8" text-anchor="middle" font-size="14">Sin datos todavía en este rango</text>';
+          return;
+        }
+        const W = 840, H = 240, PL = 42, PR = 18, PT = 16, PB = 34;
+        const plotW = W - PL - PR;
+        const plotH = H - PT - PB;
+        const maxVal = Math.max(
+          4,
+          ...list.flatMap(b => [b.groq || 0, b.gemini || 0, b.meta_ai || 0, b.local || 0, b.fallbacks || 0])
+        );
+        const xAt = (i) => PL + (list.length === 1 ? plotW / 2 : (i / (list.length - 1)) * plotW);
+        const yAt = (v) => PT + plotH - (v / maxVal) * plotH;
+
+        const out = [];
+        for (let t = 0; t <= 4; t++) {
+          const val = Math.round((maxVal * t) / 4);
+          const y = yAt(val);
+          out.push('<line x1="' + PL + '" y1="' + y + '" x2="' + (W - PR) + '" y2="' + y + '" stroke="#1e293b" stroke-width="1" />');
+          out.push('<text x="' + (PL - 8) + '" y="' + (y + 4) + '" fill="#64748b" font-size="11" text-anchor="end">' + val + '</text>');
+        }
+        const labelStep = Math.max(1, Math.ceil(list.length / 8));
+        list.forEach((b, i) => {
+          if (i % labelStep === 0 || i === list.length - 1) {
+            out.push('<text x="' + xAt(i) + '" y="' + (H - 10) + '" fill="#94a3b8" font-size="11" text-anchor="middle">' + escText(b.label) + '</text>');
+          }
+        });
+
+        const seriesDefs = [
+          { key: 'local', color: '#22c55e', name: 'Local' },
+          { key: 'meta_ai', color: '#a855f7', name: 'Meta AI' },
+          { key: 'gemini', color: '#f59e0b', name: 'Gemini' },
+          { key: 'groq', color: '#3b82f6', name: 'Groq' }
+        ];
+        for (const sd of seriesDefs) {
+          const pts = list.map((b, i) => xAt(i).toFixed(1) + ',' + yAt(b[sd.key] || 0).toFixed(1)).join(' ');
+          out.push('<polyline fill="none" stroke="' + sd.color + '" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="' + pts + '" />');
+          list.forEach((b, i) => {
+            const v = b[sd.key] || 0;
+            if (v > 0 || list.length <= 12) {
+              out.push('<circle cx="' + xAt(i).toFixed(1) + '" cy="' + yAt(v).toFixed(1) + '" r="3.4" fill="' + sd.color + '"><title>' + escText(b.label + ' · ' + sd.name + ': ' + v) + '</title></circle>');
+            }
+          });
+        }
+        list.forEach((b, i) => {
+          if ((b.fallbacks || 0) > 0) {
+            out.push('<circle cx="' + xAt(i).toFixed(1) + '" cy="' + yAt(b.fallbacks).toFixed(1) + '" r="5" fill="#ef4444" stroke="#000" stroke-width="1.5"><title>' + escText(b.label + ' · Fallbacks: ' + b.fallbacks) + '</title></circle>');
+          }
+        });
+        svg.innerHTML = out.join('');
+      }
+
       async function loadAiMetrics() {
         const range = document.getElementById('metrics-range').value;
         const onlyIssues = document.getElementById('metrics-only-issues').checked ? '1' : '0';
@@ -1506,18 +1683,55 @@ export function renderMainDashboardHtml(params: {
           const d = await res.json();
           const s = d.summary || {};
           const byP = s.byProvider || {};
-          const groq = byP.groq || { calls: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0, avgLatencyMs: 0 };
-          const gem = byP.gemini || { calls: 0, totalTokens: 0, estimatedCostUsd: 0 };
+          const groq = byP.groq || { calls: 0, errorCalls: 0, fallbackCalls: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0, avgLatencyMs: 0 };
+          const gem = byP.gemini || { calls: 0, errorCalls: 0, fallbackCalls: 0, totalTokens: 0, estimatedCostUsd: 0 };
+          const meta = byP.meta_ai || { calls: 0, errorCalls: 0, fallbackCalls: 0, avgLatencyMs: 0 };
           const totals = s.totals || {};
-          const groqCapStr = (d.groqDailyMaxCalls ?? 0) > 0 ? (' / ' + d.groqDailyMaxCalls) : ' (sin tope)';
-          document.getElementById('kpi-groq-calls').textContent = (d.groqTodayCalls ?? groq.calls) + groqCapStr;
-          document.getElementById('kpi-groq-tokens').textContent = groq.totalTokens + ' tok · ' + groq.avgLatencyMs + 'ms';
-          document.getElementById('kpi-gem-calls').textContent = (d.geminiTodayCalls ?? 0) + ' / ' + (d.geminiDailyMaxCalls ?? 0) + ' hoy';
+
+          const lastEl = document.getElementById('last-active-prov');
+          if (lastEl) {
+            if (d.lastActiveProvider) {
+              const lp = d.lastActiveProvider;
+              lastEl.textContent = lp.provider.toUpperCase() + ' (' + lp.model + ') · tarea ' + lp.task + ' · ' + fmtTime(lp.timestamp) + (lp.isFallback ? ' [FALLBACK]' : '');
+            } else {
+              lastEl.textContent = 'Sin respuestas registradas todavía';
+            }
+          }
+
+          const groqUsed = d.groqTodayCalls ?? groq.calls;
+          const groqCap = d.groqDailyMaxCalls ?? 0;
+          const groqState = computeCapState(groqUsed, groqCap, false, (groq.errorCalls || 0) > 0 || (totals.rateLimitCalls || 0) > 0);
+          applyKpiState('kpi-card-groq', 'kpi-badge-groq', 'kpi-bar-groq', groqState.state, groqState.pct, groqState.label);
+          document.getElementById('kpi-groq-calls').textContent = groqUsed + (groqCap > 0 ? (' / ' + groqCap) : ' hoy');
+          document.getElementById('kpi-groq-tokens').textContent = (groqCap > 0 ? '' : 'Sin tope · ') + groq.totalTokens + ' tok · ' + groq.avgLatencyMs + 'ms';
+
+          const gemUsed = d.geminiTodayCalls ?? 0;
+          const gemCap = d.geminiDailyMaxCalls ?? 0;
+          const gemHadFb = (gem.fallbackCalls || 0) > 0;
+          const gemState = computeCapState(gemUsed, gemCap, gemHadFb, (gem.errorCalls || 0) > 0);
+          applyKpiState('kpi-card-gem', 'kpi-badge-gem', 'kpi-bar-gem', gemState.state, gemState.pct, gemState.label);
+          document.getElementById('kpi-gem-calls').textContent = gemUsed + ' / ' + gemCap + ' hoy';
           document.getElementById('kpi-gem-cost').textContent = gem.totalTokens + ' tok · ' + fmtUsd(gem.estimatedCostUsd);
-          document.getElementById('kpi-gem-emb-calls').textContent = (d.geminiEmbedTodayCalls ?? 0) + ' / ' + (d.geminiEmbedDailyMaxCalls ?? 0) + ' hoy';
+
+          const embUsed = d.geminiEmbedTodayCalls ?? 0;
+          const embCap = d.geminiEmbedDailyMaxCalls ?? 0;
+          const embState = computeCapState(embUsed, embCap, false, false);
+          applyKpiState('kpi-card-emb', 'kpi-badge-emb', 'kpi-bar-emb', d.embeddingProvider === 'gemini' ? embState.state : 'green', d.embeddingProvider === 'gemini' ? embState.pct : 0, d.embeddingProvider === 'gemini' ? embState.label : 'Local $0');
+          document.getElementById('kpi-gem-emb-calls').textContent = embUsed + ' / ' + embCap + ' hoy';
           document.getElementById('kpi-gem-emb-sub').textContent = 'Modo activo: ' + (d.embeddingProvider || 'local');
-          document.getElementById('kpi-errors').textContent = (totals.fallbackCalls ?? 0) + ' FB · ' + (totals.errorCalls ?? 0) + ' err';
+
+          const totalFb = totals.fallbackCalls ?? 0;
+          const metaHadFb = (meta.fallbackCalls || 0) > 0 || totalFb > 0;
+          const metaState = metaHadFb
+            ? { state: 'black', label: 'Fallback', pct: 100 }
+            : (meta.errorCalls || 0) > 0 || (totals.errorCalls || 0) > 0
+            ? { state: 'yellow', label: 'Estresado', pct: 60 }
+            : { state: 'green', label: 'Sano', pct: meta.calls > 0 ? 20 : 0 };
+          applyKpiState('kpi-card-meta', 'kpi-badge-meta', 'kpi-bar-meta', metaState.state, metaState.pct, metaState.label);
+          document.getElementById('kpi-errors').textContent = totalFb + ' FB · ' + (meta.calls || 0) + ' Meta';
           document.getElementById('kpi-err-detail').textContent = '429: ' + (totals.rateLimitCalls ?? 0) + ' · timeout: ' + (totals.timeoutCalls ?? 0) + ' · cap: ' + (totals.budgetCapCalls ?? 0);
+
+          renderRunChart(d.timeSeries || []);
 
           const taskEntries = Object.entries(s.byTask || {});
           document.getElementById('metrics-tasks-body').innerHTML = taskEntries.length === 0

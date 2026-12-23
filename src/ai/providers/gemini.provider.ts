@@ -1,7 +1,7 @@
 import type { AIProvider, ChatMessage, GenerateReplyOptions, ProviderReplyWithMeta } from '../types.js';
 import { ProviderError, parseRetryAfterMs } from '../types.js';
 import { buildSystemPrompt } from '../../config/character.js';
-import { formatChatHistoryEntry } from '../../utils/chat-format.js';
+import { formatChatHistoryEntry, stripLeadingBotPrefix } from '../../utils/chat-format.js';
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 
@@ -81,8 +81,11 @@ export class GeminiProvider implements AIProvider {
     };
 
     for (const msg of history.slice(-windowSize)) {
-      const role: 'user' | 'model' = msg.role === 'assistant' ? 'model' : 'user';
-      pushTurn(role, formatChatHistoryEntry(msg));
+      if (msg.role === 'assistant') {
+        pushTurn('model', stripLeadingBotPrefix(msg.text));
+      } else {
+        pushTurn('user', formatChatHistoryEntry(msg));
+      }
     }
 
     pushTurn('user', prompt);

@@ -12,25 +12,35 @@ export interface ReleaseNote {
 }
 
 export const CURRENT_VERSION: ReleaseNote = {
-  version: '2.0.2',
+  version: '2.0.3',
   date: '23/12/2026',
-  title: 'Mequetrefe v2.0: nueva personalidad, memoria inteligente, /resumen mejorado y vinculación estable',
+  title: 'Respuestas más interactivas, sin prefijo de hora repetido y Run Chart de proveedores',
   broadcast: true,
   highlights: [
-    'Nueva personalidad de mascota virtual cordobesa: más compinche, comilón (se nota el hambre según la hora de Córdoba) y empático cuando alguien tuvo un mal día',
-    'Memoria inteligente del grupo: recuerda gustos, charlas y chistes internos blancos de forma natural sin ser invasivo',
-    '/resumen completamente reparado: procesa la charla de hoy por tramos para no cortarse ni mezclarse con días anteriores',
-    'Saludos especiales para la noche del 24/12 y un mensaje distinto el 31/12, mañanas más limpias sin noticias automáticas (siguen con /noticias) y /horoscopo renovado con 50 frases nuevas',
-    'Panel web de control con switch para pausar o reactivar respuestas por grupo en vivo y vinculación alternativa por número de teléfono'
+    'Respuestas más naturales e interactivas (2 a 4 líneas cuando da la charla, repreguntando y siguiendo el hilo)',
+    'Mequetrefe ahora recuerda siempre que Cristian es su creador',
+    'Panel web de observabilidad mejorado con gráfico Run Chart comparando Groq, Gemini, Meta AI y Local, más tarjetas de consumo con semáforo de estado (verde, amarillo, rojo y negro en fallback)'
   ],
   fixes: [
-    'Corregida la reconexión instantánea tras el código 515 de WhatsApp (ya no se traba en "Iniciando sesión")',
-    'Recuperación automática de QR ante sesiones vencidas (401) y ajustes de estabilidad en las consultas de IA',
-    'Seguridad reforzada en permisos de administración y limpieza interna'
+    'Corregido el bug que anteponía y apilaba "[HH:mm] Mequetrefe:" al inicio de las respuestas',
+    'Eliminada la directiva de batería social que hacía inventar promesas de merienda'
   ]
 };
 
 export const CHANGELOG_HISTORY: ReleaseNote[] = [
+  {
+    version: '2.0.2',
+    date: '23/12/2026',
+    title: 'Mequetrefe v2.0: nueva personalidad, memoria inteligente, /resumen mejorado y vinculación estable',
+    highlights: [
+      'Vinculación alternativa por número de teléfono de 8 dígitos desde el panel web',
+      'Panel web de control con switch para pausar o reactivar respuestas por grupo en vivo'
+    ],
+    fixes: [
+      'Corregida la reconexión instantánea tras el código 515 de WhatsApp (ya no se traba en "Iniciando sesión")',
+      'Recuperación automática de QR ante sesiones vencidas (401)'
+    ]
+  },
   {
     version: '2.0.1',
     date: '23/12/2026',

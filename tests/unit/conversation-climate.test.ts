@@ -74,20 +74,26 @@ test('Conversation Climate, Fallback Chain and Prompt Calibration Tests', async 
       'Qué buena noticia! Me alegro un montón'
     );
     assert.strictEqual(formatWhatsAppText('Esperando el mensaje...'), 'Esperando el mensaje...');
+    assert.strictEqual(
+      formatWhatsAppText('[19:38] Mequetrefe: [19:38] Mequetrefe: jsjsjs todo bien'),
+      'jsjsjs todo bien'
+    );
   });
 
-  await t.test('4. Character prompts enforce mascot persona, [HORA ACTUAL], anti-hallucination, organic memory, and [SILENCIO]', () => {
+  await t.test('4. Character prompts enforce mascot persona, creator, [HORA ACTUAL] at end, anti-hallucination, organic memory, and [SILENCIO]', () => {
     const sysPrompt = buildSystemPrompt({
       relevantMemories: ['- [Lean] Le gusta jugar Age of Empires'],
       allowSilence: true
     });
     assert.match(sysPrompt, /mascota virtual/i);
+    assert.match(sysPrompt, /Cristian es tu creador/);
     assert.match(sysPrompt, /sin ¿ ni ¡/);
-    assert.match(sysPrompt, /1 o 2 líneas/);
+    assert.match(sysPrompt, /2 a 4 líneas/);
     assert.match(sysPrompt, /\[sticker\]/);
     assert.match(sysPrompt, /\[HORA ACTUAL\]/);
     assert.match(sysPrompt, /\[RECUERDOS RELEVANTES\]/);
     assert.match(sysPrompt, /\[SILENCIO\]/);
+    assert.ok(sysPrompt.lastIndexOf('[HORA ACTUAL]\n') > sysPrompt.indexOf('[RECUERDOS RELEVANTES]'), '[HORA ACTUAL] must stay at end for prompt caching');
 
     const metaPrompt = buildMetaAIPrompt('hola', undefined, { allowSilence: true });
     assert.match(metaPrompt, /CERO tono de asistente/);

@@ -630,6 +630,8 @@ const statusServer = new StatusServer({
     return {
       range,
       summary: aiTelemetryRepo.getSummary(sinceTs),
+      timeSeries: aiTelemetryRepo.getTimeSeries(sinceTs, range, now),
+      lastActiveProvider: aiTelemetryRepo.getLastActiveProvider(),
       events: aiTelemetryRepo.getRecentEvents(40, onlyIssues, sinceTs),
       groqTodayCalls: todayCalls.groqToday,
       groqDailyMaxCalls: runtimeConfig.groqDailyMaxCalls,
@@ -638,6 +640,8 @@ const statusServer = new StatusServer({
       geminiEmbedTodayCalls: todayCalls.geminiEmbedToday,
       geminiEmbedDailyMaxCalls: runtimeConfig.geminiEmbedDailyMaxCalls,
       geminiFallbackEnabled: runtimeConfig.geminiFallbackEnabled,
+      metaUtilityTasksEnabled: runtimeConfig.metaUtilityTasksEnabled,
+      metaFallbackChatEnabled: runtimeConfig.metaFallbackChatEnabled,
       embeddingProvider: runtimeConfig.embeddingProvider
     };
   },

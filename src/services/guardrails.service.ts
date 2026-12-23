@@ -271,7 +271,7 @@ export class GuardrailsService {
         count: currentCount,
         level: 'tired_humor',
         personalityDirective:
-          'BATERÍA SOCIAL MEDIA (6-9): Tirale al paso un comentario simpático de sabandija sobre que te tiene charlando sin parar o que te va a tener que invitar una merienda.'
+          'BATERÍA SOCIAL MEDIA (6-9): Mantené la charla con buena onda y humor tranquilo; si suma, tirá un comentario simpático sobre que venís charlando seguido hoy, sin inventar promesas ni comidas.'
       };
     }
 

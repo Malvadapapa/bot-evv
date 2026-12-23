@@ -4,6 +4,16 @@ Todas las novedades, mejoras y correcciones del bot de WhatsApp para grupos.
 
 ---
 
+## [v2.0.3] - 2026-12-23
+### ✨ Novedades y Mejoras
+- **Observabilidad IA con Run Chart y tarjetas semáforo:** En el panel web ahora se ve un banner con el último proveedor respondiendo, 4 tarjetas grandes con borde dinámico (**verde** lejos del límite, **amarillo** estresado, **rojo** por acabarse, **negro** si hizo fallback) y un gráfico SVG **Run Chart** comparando Groq, Gemini, Meta AI y Local en el tiempo.
+- **Respuestas más interactivas y memoria del creador:** Ajustado el prompt base para respuestas de 2–4 líneas más conversacionales y reconocimiento explícito de Cristian como creador; `[HORA ACTUAL]` pasa al final del system prompt para aprovechar el prompt caching de los proveedores.
+
+### 🔧 Correcciones
+- **Fix del loop `[HH:mm] Mequetrefe:`:** Los turnos `role: 'assistant'` ahora se envían limpios (sin fecha/nombre antepuesto), `stripLeadingBotPrefix()` limpia cualquier eco repetido antes de enviar a WhatsApp y se quitó la mención forzada a "merienda" en la batería social.
+
+---
+
 ## [v2.0.2] - 2026-12-23
 ### ✨ Novedades y Mejoras
 - **Vinculación por número de teléfono en el panel web:** Nueva opción en `Estado y QR` (`POST /actions/pair-phone`) que genera el código de 8 dígitos de Baileys (`sock.requestPairingCode`) como alternativa al QR.

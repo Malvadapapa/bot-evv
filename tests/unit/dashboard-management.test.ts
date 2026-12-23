@@ -176,6 +176,8 @@ test('Dashboard Management Tab: Prompts, Birthdays, Aliases & Memories Tests', a
       assert.match(html, /role="tabpanel"/);
       assert.match(html, /aria-current="page"/);
       assert.match(html, /id="groups-control-list"/);
+      assert.match(html, /id="providers-run-chart"/);
+      assert.match(html, /kpi-black/);
       assert.match(html, /data-view="status"/);
       assert.match(html, /data-view="models"/);
       assert.match(html, /data-view="metrics"/);

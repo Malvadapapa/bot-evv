@@ -331,4 +331,50 @@ test('Local Free Embeddings, AI Telemetry & Gemini Budget Cap Tests', async (t) 
 
     db.close();
   });
+
+  await t.test('7. Telemetry getTimeSeries and getLastActiveProvider power the Run Chart and active badge', () => {
+    const db = Database.createInMemory();
+    const telemetryRepo = new AITelemetryRepository(db);
+    const now = Date.now();
+
+    telemetryRepo.record({
+      timestamp: now - 30 * 60_000,
+      task: 'chat',
+      provider: 'groq',
+      model: 'qwen/qwen3.8-27b',
+      status: 'ok',
+      totalTokens: 120
+    });
+    telemetryRepo.record({
+      timestamp: now - 10 * 60_000,
+      task: 'chat',
+      provider: 'gemini',
+      model: 'gemini-3.1-flash-lite',
+      status: 'ok',
+      isFallback: true,
+      fallbackFrom: 'groq:rate_limit',
+      totalTokens: 200
+    });
+    telemetryRepo.record({
+      timestamp: now - 2 * 60_000,
+      task: 'embedding',
+      provider: 'local',
+      model: 'local-es-256d',
+      status: 'ok'
+    });
+
+    const series = telemetryRepo.getTimeSeries(now - 3600_000, 'today', now);
+    assert.ok(series.length >= 6);
+    assert.strictEqual(series.reduce((a, b) => a + b.groq, 0), 1);
+    assert.strictEqual(series.reduce((a, b) => a + b.gemini, 0), 1);
+    assert.strictEqual(series.reduce((a, b) => a + b.local, 0), 1);
+    assert.strictEqual(series.reduce((a, b) => a + b.fallbacks, 0), 1);
+
+    const last = telemetryRepo.getLastActiveProvider();
+    assert.ok(last);
+    assert.strictEqual(last!.provider, 'gemini');
+    assert.strictEqual(last!.isFallback, true);
+
+    db.close();
+  });
 });

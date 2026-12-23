@@ -4,7 +4,7 @@ import { ExternalLLMProvider } from '../../src/ai/providers/external-llm.provide
 import { GeminiProvider } from '../../src/ai/providers/gemini.provider.js';
 import { MetaAIProvider } from '../../src/ai/providers/meta-ai.provider.js';
 import { AIService } from '../../src/services/ai.service.js';
-import { formatChatHistoryEntry, extractJsonObject, isSilenceToken } from '../../src/utils/chat-format.js';
+import { formatChatHistoryEntry, extractJsonObject, isSilenceToken, stripLeadingBotPrefix } from '../../src/utils/chat-format.js';
 import { extractMediaDescriptor, isMediaOnlyPlaceholder } from '../../src/utils/message.js';
 import { ProviderError } from '../../src/ai/types.js';
 
@@ -168,9 +168,9 @@ test('AI Provider Chain, Circuit Breaker, Context Window & Media Format Tests', 
       const provider = new ExternalLLMProvider('groq', 'fake-key', 'llama-3.3-70b-versatile', 20);
       const baseTs = new Date('2026-12-22T17:30:00.000Z').getTime(); // 14:30 Córdoba
       const history = Array.from({ length: 22 }, (_, i) => ({
-        role: i % 2 === 0 ? ('user' as const) : ('assistant' as const),
-        senderName: i === 21 ? 'Belu' : `User${i}`,
-        text: `msg-${i}`,
+        role: i === 21 ? ('user' as const) : i % 2 === 0 ? ('user' as const) : ('assistant' as const),
+        senderName: i === 21 ? 'Belu' : i % 2 === 0 ? `User${i}` : 'Mequetrefe',
+        text: i % 2 === 1 && i !== 21 ? `[14:35] Mequetrefe: msg-${i}` : `msg-${i}`,
         timestamp: baseTs + i * 60_000,
         quotedAuthor: i === 21 ? 'Cristian' : undefined,
         quotedText: i === 21 ? 'hola' : undefined
@@ -182,6 +182,10 @@ test('AI Provider Chain, Circuit Breaker, Context Window & Media Format Tests', 
       assert.strictEqual(capturedBody.messages.length, 22);
       assert.strictEqual(capturedBody.messages[1].content.includes('msg-2'), true);
       assert.strictEqual(capturedBody.messages[1].content.includes('msg-1'), false);
+      // Assistant turns must NOT contain stacked [HH:mm] Mequetrefe: prefixes
+      assert.strictEqual(capturedBody.messages[2].role, 'assistant');
+      assert.strictEqual(capturedBody.messages[2].content, 'msg-3');
+      // User turns keep timestamp + author + quoted context
       assert.match(capturedBody.messages[20].content, /\[\d{2}:\d{2}\] Belu \(respondiendo a Cristian: "hola"\): msg-21/);
     } finally {
       globalThis.fetch = originalFetch;
@@ -222,5 +226,11 @@ test('AI Provider Chain, Circuit Breaker, Context Window & Media Format Tests', 
 
     const parsed = extractJsonObject<{ ok: boolean }>('texto antes {"ok": true} texto despues');
     assert.strictEqual(parsed.ok, true);
+
+    assert.strictEqual(
+      stripLeadingBotPrefix('[19:42] Mequetrefe: [19:42] Mequetrefe: [19:42] Mequetrefe: palabra de perrito'),
+      'palabra de perrito'
+    );
+    assert.strictEqual(stripLeadingBotPrefix('Mequetrefe: hola!'), 'hola!');
   });
 });

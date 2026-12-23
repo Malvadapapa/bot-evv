@@ -2,6 +2,26 @@ import type { ChatMessage } from '../ai/types.js';
 import { formatTimeCordoba } from './date.js';
 
 /**
+ * Repeatedly strips stacked leading "[HH:mm] Mequetrefe:" or "Mequetrefe:" prefixes
+ * so the bot never echoes history formatting into live WhatsApp messages.
+ */
+export function stripLeadingBotPrefix(raw: string, botName: string = 'Mequetrefe'): string {
+  if (!raw) return '';
+  let text = raw.trim();
+  const escapedName = botName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(
+    `^(?:\\[\\d{1,2}:\\d{2}\\]\\s*(?:${escapedName}\\s*:\\s*)?|${escapedName}\\s*:\\s*)`,
+    'i'
+  );
+  for (let i = 0; i < 8; i++) {
+    const next = text.replace(pattern, '').trimStart();
+    if (next === text) break;
+    text = next;
+  }
+  return text.trim();
+}
+
+/**
  * Formats a chat history entry with timestamp, author, and quoted context when present.
  * Example: [14:32] Belu (respondiendo a Cristian): totalmente de acuerdo
  */

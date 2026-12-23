@@ -91,6 +91,25 @@ export interface AITelemetrySummary {
   fallbackReasons: Record<string, number>;
 }
 
+export interface AITelemetryTimeBucket {
+  startTs: number;
+  label: string;
+  groq: number;
+  gemini: number;
+  meta_ai: number;
+  local: number;
+  fallbacks: number;
+  errors: number;
+}
+
+export interface LastActiveProviderInfo {
+  provider: string;
+  model: string;
+  task: string;
+  timestamp: number;
+  isFallback: boolean;
+}
+
 /**
  * Estimates USD cost for a single AI call.
  * Free providers (groq, meta_ai, local) always estimate to $0.
@@ -326,6 +345,101 @@ export class AITelemetryRepository {
       byTask,
       fallbackReasons
     };
+  }
+
+  public getLastActiveProvider(): LastActiveProviderInfo | null {
+    const row = this.db.sqlite
+      .prepare(`
+        SELECT provider, model, task, timestamp, is_fallback
+        FROM ai_telemetry_logs
+        WHERE status = 'ok' AND task IN ('chat', 'router_json', 'summary', 'utility')
+        ORDER BY timestamp DESC
+        LIMIT 1
+      `)
+      .get() as any;
+    if (!row) return null;
+    return {
+      provider: String(row.provider),
+      model: String(row.model),
+      task: String(row.task),
+      timestamp: Number(row.timestamp),
+      isFallback: Boolean(row.is_fallback)
+    };
+  }
+
+  public getTimeSeries(
+    sinceTimestamp: number,
+    range: 'today' | '7d' | '30d' | 'all',
+    now: number = Date.now()
+  ): AITelemetryTimeBucket[] {
+    const rows = this.db.sqlite
+      .prepare(`
+        SELECT timestamp, provider, status, is_fallback
+        FROM ai_telemetry_logs
+        WHERE timestamp >= ?
+        ORDER BY timestamp ASC
+      `)
+      .all(sinceTimestamp) as Array<{
+      timestamp: number;
+      provider: string;
+      status: string;
+      is_fallback: number;
+    }>;
+
+    let bucketCount = 12;
+    let windowStart = sinceTimestamp;
+    if (range === 'today') {
+      const span = Math.max(now - sinceTimestamp, 3600 * 1000);
+      bucketCount = Math.min(24, Math.max(6, Math.ceil(span / (3600 * 1000))));
+    } else if (range === '7d') {
+      bucketCount = 7;
+      windowStart = sinceTimestamp || now - 7 * 24 * 3600 * 1000;
+    } else if (range === '30d') {
+      bucketCount = 15;
+      windowStart = sinceTimestamp || now - 30 * 24 * 3600 * 1000;
+    } else {
+      windowStart = rows.length > 0 ? Number(rows[0].timestamp) : now - 24 * 3600 * 1000;
+      bucketCount = 12;
+    }
+
+    const totalSpan = Math.max(now - windowStart, bucketCount * 60_000);
+    const stepMs = totalSpan / bucketCount;
+    const fmtLabel = (ts: number) => {
+      const opts: Intl.DateTimeFormatOptions =
+        range === 'today' || totalSpan <= 36 * 3600 * 1000
+          ? { timeZone: 'America/Argentina/Cordoba', hour: '2-digit', minute: '2-digit', hour12: false }
+          : { timeZone: 'America/Argentina/Cordoba', day: '2-digit', month: '2-digit' };
+      return new Intl.DateTimeFormat('es-AR', opts).format(new Date(ts));
+    };
+
+    const buckets: AITelemetryTimeBucket[] = Array.from({ length: bucketCount }, (_, i) => {
+      const startTs = Math.round(windowStart + i * stepMs);
+      return {
+        startTs,
+        label: fmtLabel(startTs),
+        groq: 0,
+        gemini: 0,
+        meta_ai: 0,
+        local: 0,
+        fallbacks: 0,
+        errors: 0
+      };
+    });
+
+    for (const r of rows) {
+      const ts = Number(r.timestamp);
+      const rawIdx = Math.floor((ts - windowStart) / stepMs);
+      const idx = Math.max(0, Math.min(bucketCount - 1, rawIdx));
+      const b = buckets[idx];
+      if (r.provider === 'groq') b.groq++;
+      else if (r.provider === 'gemini') b.gemini++;
+      else if (r.provider === 'meta_ai') b.meta_ai++;
+      else if (r.provider === 'local') b.local++;
+      if (r.is_fallback) b.fallbacks++;
+      if (r.status !== 'ok') b.errors++;
+    }
+
+    return buckets;
   }
 
   public getRecentEvents(
