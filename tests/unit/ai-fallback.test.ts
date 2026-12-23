@@ -187,6 +187,19 @@ test('AI Provider Chain, Circuit Breaker, Context Window & Media Format Tests', 
       assert.strictEqual(capturedBody.messages[2].content, 'msg-3');
       // User turns keep timestamp + author + quoted context
       assert.match(capturedBody.messages[20].content, /\[\d{2}:\d{2}\] Belu \(respondiendo a Cristian: "hola"\): msg-21/);
+
+      // Polluted assistant-only prefix turns must be skipped completely
+      await provider.generateReply('actual', [
+        { role: 'user', senderName: 'Naty', text: 'hola', timestamp: baseTs },
+        {
+          role: 'assistant',
+          senderName: 'Mequetrefe',
+          text: '[19:45] Mequetrefe: [19:45] [19:45]',
+          timestamp: baseTs + 60_000
+        },
+        { role: 'user', senderName: 'Naty', text: 'seguis ahi?', timestamp: baseTs + 120_000 }
+      ]);
+      assert.strictEqual(capturedBody.messages.some((m: any) => m.role === 'assistant'), false);
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -232,5 +245,10 @@ test('AI Provider Chain, Circuit Breaker, Context Window & Media Format Tests', 
       'palabra de perrito'
     );
     assert.strictEqual(stripLeadingBotPrefix('Mequetrefe: hola!'), 'hola!');
+    assert.strictEqual(
+      stripLeadingBotPrefix('[19:44] Mequetrefe: [19:44] Mequetrefe: [19:44] Mequetrefe: [19:44] Mequetrefe: [19'),
+      ''
+    );
+    assert.strictEqual(stripLeadingBotPrefix('[19:45] Mequetrefe: [19:45] Mequetrefe: [19:45]'), '');
   });
 });

@@ -13,10 +13,14 @@ export function stripLeadingBotPrefix(raw: string, botName: string = 'Mequetrefe
     `^(?:\\[\\d{1,2}:\\d{2}\\]\\s*(?:${escapedName}\\s*:\\s*)?|${escapedName}\\s*:\\s*)`,
     'i'
   );
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 20; i++) {
     const next = text.replace(pattern, '').trimStart();
     if (next === text) break;
     text = next;
+  }
+  const trailingFragmentPattern = new RegExp(`^${escapedName}\\s*:?$`, 'i');
+  if (/^\[\d{0,2}(?::\d{0,2})?\]?\s*$/.test(text) || trailingFragmentPattern.test(text)) {
+    return '';
   }
   return text.trim();
 }

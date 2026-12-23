@@ -542,6 +542,14 @@ export class EventHandler {
         }
       );
 
+      if (!aiReply || !aiReply.trim()) {
+        try {
+          await sock.sendPresenceUpdate('paused', remoteJid);
+        } catch {}
+        console.warn(`⚠️ [Interacción] Respuesta vacía tras limpieza para ${remoteJid}; omitiendo envío.`);
+        return;
+      }
+
       // Onboarding proactivo (cada 24h, exclusivamente en menciones directas)
       const hasBirthday = Boolean(userProfile && userProfile.day > 0 && userProfile.month > 0);
       const hasGender = Boolean(

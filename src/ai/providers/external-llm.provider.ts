@@ -93,9 +93,11 @@ export class ExternalLLMProvider implements AIProvider {
     const windowSize = options?.maxHistoryMessages ?? this.defaultHistoryWindow;
     for (const msg of history.slice(-windowSize)) {
       if (msg.role === 'assistant') {
+        const cleaned = stripLeadingBotPrefix(msg.text);
+        if (!cleaned) continue;
         messages.push({
           role: 'assistant',
-          content: stripLeadingBotPrefix(msg.text)
+          content: cleaned
         });
       } else {
         messages.push({

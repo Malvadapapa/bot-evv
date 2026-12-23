@@ -82,7 +82,9 @@ export class GeminiProvider implements AIProvider {
 
     for (const msg of history.slice(-windowSize)) {
       if (msg.role === 'assistant') {
-        pushTurn('model', stripLeadingBotPrefix(msg.text));
+        const cleaned = stripLeadingBotPrefix(msg.text);
+        if (!cleaned) continue;
+        pushTurn('model', cleaned);
       } else {
         pushTurn('user', formatChatHistoryEntry(msg));
       }

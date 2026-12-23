@@ -12,22 +12,34 @@ export interface ReleaseNote {
 }
 
 export const CURRENT_VERSION: ReleaseNote = {
-  version: '2.0.3',
+  version: '2.0.4',
   date: '23/12/2026',
-  title: 'Respuestas más interactivas, sin prefijo de hora repetido y Run Chart de proveedores',
+  title: 'Blindaje contra historial con prefijos rotos y protección de respuestas vacías',
   broadcast: true,
   highlights: [
-    'Respuestas más naturales e interactivas (2 a 4 líneas cuando da la charla, repreguntando y siguiendo el hilo)',
-    'Mequetrefe ahora recuerda siempre que Cristian es su creador',
-    'Panel web de observabilidad mejorado con gráfico Run Chart comparando Groq, Gemini, Meta AI y Local, más tarjetas de consumo con semáforo de estado (verde, amarillo, rojo y negro en fallback)'
+    'Limpieza reforzada de historial antiguo en SQLite para que mensajes viejos con prefijos repetidos o truncados nunca confundan a Groq ni a Gemini'
   ],
   fixes: [
-    'Corregido el bug que anteponía y apilaba "[HH:mm] Mequetrefe:" al inicio de las respuestas',
-    'Eliminada la directiva de batería social que hacía inventar promesas de merienda'
+    'Se omiten turnos del bot que queden vacíos o con fragmentos truncados ("[19") tras limpiar prefijos "[HH:mm] Mequetrefe:"',
+    'Guardia adicional para impedir que Mequetrefe envíe un mensaje vacío a WhatsApp tras la limpieza'
   ]
 };
 
 export const CHANGELOG_HISTORY: ReleaseNote[] = [
+  {
+    version: '2.0.3',
+    date: '23/12/2026',
+    title: 'Respuestas más interactivas, sin prefijo de hora repetido y Run Chart de proveedores',
+    highlights: [
+      'Respuestas más naturales e interactivas (2 a 4 líneas cuando da la charla, repreguntando y siguiendo el hilo)',
+      'Mequetrefe ahora recuerda siempre que Cristian es su creador',
+      'Panel web de observabilidad mejorado con gráfico Run Chart comparando Groq, Gemini, Meta AI y Local, más tarjetas de consumo con semáforo de estado (verde, amarillo, rojo y negro en fallback)'
+    ],
+    fixes: [
+      'Corregido el bug que anteponía y apilaba "[HH:mm] Mequetrefe:" al inicio de las respuestas',
+      'Eliminada la directiva de batería social que hacía inventar promesas de merienda'
+    ]
+  },
   {
     version: '2.0.2',
     date: '23/12/2026',

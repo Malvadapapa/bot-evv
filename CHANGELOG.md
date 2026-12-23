@@ -4,6 +4,17 @@ Todas las novedades, mejoras y correcciones del bot de WhatsApp para grupos.
 
 ---
 
+## [v2.0.4] - 2026-12-23
+### ✨ Novedades y Mejoras
+- **Blindaje contra historial con prefijos rotos:** Los mensajes antiguos del bot en SQLite que quedaron apilados o truncados (ej. `[19:44] Mequetrefe: ... [19`) se limpian y omiten automáticamente antes de llamar a Groq o Gemini.
+
+### 🔧 Correcciones
+- `stripLeadingBotPrefix()` amplía su iteración a 20 pasadas y descarta fragmentos sueltos de hora/nombre truncado (`[19`, `[19:45]`, `Mequetrefe:`).
+- `ExternalLLMProvider` y `GeminiProvider` omiten turnos `assistant`/`model` que queden vacíos tras la limpieza.
+- Guardia en `event-handler.ts` para no enviar nunca respuestas vacías a WhatsApp.
+
+---
+
 ## [v2.0.3] - 2026-12-23
 ### ✨ Novedades y Mejoras
 - **Observabilidad IA con Run Chart y tarjetas semáforo:** En el panel web ahora se ve un banner con el último proveedor respondiendo, 4 tarjetas grandes con borde dinámico (**verde** lejos del límite, **amarillo** estresado, **rojo** por acabarse, **negro** si hizo fallback) y un gráfico SVG **Run Chart** comparando Groq, Gemini, Meta AI y Local en el tiempo.
