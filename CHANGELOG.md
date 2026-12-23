@@ -4,6 +4,16 @@ Todas las novedades, mejoras y correcciones del bot de WhatsApp para grupos.
 
 ---
 
+## [v2.2.1] - 2026-12-23
+### ✨ Novedades y Mejoras
+- **Reacciones específicas a emojis de comida y zanahoria (`🥕`):** Se actualizó `chat_system` en `character.ts` y `prompt-config.service.ts` para nombrar qué comida o bebida se envió y variar la reacción, rechazando la zanahoria (`🥕`) en chiste.
+- **Respuesta tierna ante pedidos de imágenes:** Cuando piden crear/dibujar imágenes, responde con ternura de mascota que todavía no puede hacer eso (`=S`).
+
+### 🔧 Correcciones
+- Eliminado el ejemplo literal `🍕🍔 → PARÁ que me emocioné, a qué hora caigo` que los modelos rápidos copiaban textual ante cualquier emoji de comida.
+
+---
+
 ## [v2.2.0] - 2026-12-23
 ### ✨ Novedades y Mejoras
 - **Notas de voz WhatsApp (PTT OGG/Opus) gratis:** Nuevo cliente nativo en TypeScript para Microsoft Edge Neural TTS (`Sec-MS-GEC` v2 portado de `edge_tts 7.4.2` en Vivepop) + conversión con `ffmpeg-static` (`libopus`, mono, 48 kHz) sin depender de Python.

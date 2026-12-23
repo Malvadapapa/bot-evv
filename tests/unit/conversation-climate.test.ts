@@ -93,6 +93,9 @@ test('Conversation Climate, Fallback Chain and Prompt Calibration Tests', async 
     assert.match(sysPrompt, /\[HORA ACTUAL\]/);
     assert.match(sysPrompt, /\[RECUERDOS RELEVANTES\]/);
     assert.match(sysPrompt, /\[SILENCIO\]/);
+    assert.match(sysPrompt, /zanahoria \(🥕\)/);
+    assert.match(sysPrompt, /todavía no podés hacer eso/);
+    assert.strictEqual(sysPrompt.includes('PARÁ que me emocioné, a qué hora caigo'), false);
     assert.ok(sysPrompt.lastIndexOf('[HORA ACTUAL]\n') > sysPrompt.indexOf('[RECUERDOS RELEVANTES]'), '[HORA ACTUAL] must stay at end for prompt caching');
 
     const metaPrompt = buildMetaAIPrompt('hola', undefined, { allowSilence: true });

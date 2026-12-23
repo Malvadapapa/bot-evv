@@ -12,21 +12,33 @@ export interface ReleaseNote {
 }
 
 export const CURRENT_VERSION: ReleaseNote = {
-  version: '2.2.0',
+  version: '2.2.1',
   date: '23/12/2026',
-  title: 'Notas de voz WhatsApp (PTT) con voces de Microsoft Edge Neural y filtros de Vivepop',
+  title: 'Reacciones específicas a emojis de comida/zanahoria y respuesta tierna ante pedidos de imágenes',
   broadcast: true,
   highlights: [
-    'Mequetrefe ahora puede mandar notas de voz reales (OGG/Opus) gratis con las 14 voces neuronales en español de Microsoft Edge (las mismas de Vivepop)',
-    'Nueva pestaña "Voz y Audios" en el panel web para elegir voz, tono (pitch), velocidad, 6 filtros (Natural, Robot, Ardilla, Gigante, Radio, Alien) y probar el audio antes de activarlo',
-    'Responde con audio cuando le mandan un audio (transcripción gratis con Groq Whisper), cuando se lo piden ("en audio") o con el comando /voz <texto>'
+    'Ahora reconoce qué comida o bebida le mandan en emojis (sandía, tomate, pizza, asado, mate, etc.) y reacciona variado en lugar de repetir siempre la misma frase; si mandan zanahoria (🥕) la rechaza en chiste',
+    'Cuando le piden crear o dibujar una imagen, responde con ternura de mascota que todavía no puede hacerlo'
   ],
   fixes: [
-    'Detección de citas al bot dentro de mensajes de audio (audioMessage.contextInfo) y fallback automático a texto si falla la síntesis'
+    'Se quitó el ejemplo literal de comida que provocaba respuestas repetidas ante emojis gastronómicos'
   ]
 };
 
 export const CHANGELOG_HISTORY: ReleaseNote[] = [
+  {
+    version: '2.2.0',
+    date: '23/12/2026',
+    title: 'Notas de voz WhatsApp (PTT) con voces de Microsoft Edge Neural y filtros de Vivepop',
+    highlights: [
+      'Mequetrefe ahora puede mandar notas de voz reales (OGG/Opus) gratis con las 14 voces neuronales en español de Microsoft Edge (las mismas de Vivepop)',
+      'Nueva pestaña "Voz y Audios" en el panel web para elegir voz, tono (pitch), velocidad, 6 filtros (Natural, Robot, Ardilla, Gigante, Radio, Alien) y probar el audio antes de activarlo',
+      'Responde con audio cuando le mandan un audio (transcripción gratis con Groq Whisper), cuando se lo piden ("en audio") o con el comando /voz <texto>'
+    ],
+    fixes: [
+      'Detección de citas al bot dentro de mensajes de audio (audioMessage.contextInfo) y fallback automático a texto si falla la síntesis'
+    ]
+  },
   {
     version: '2.1.0',
     date: '23/12/2026',
