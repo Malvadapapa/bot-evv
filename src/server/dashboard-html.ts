@@ -1280,7 +1280,7 @@ export function renderMainDashboardHtml(params: {
       <header class="page-head">
         <div>
           <h2>Voz y Audios (Microsoft Edge Neural · Gratis)</h2>
-          <p class="muted small">Notas de voz WhatsApp (PTT OGG/Opus) con las 14 voces neuronales en español y los 6 filtros de Vivepop.</p>
+          <p class="muted small">Notas de voz WhatsApp (PTT OGG/Opus) con 20 voces en español y V2 Multilingües (Opus directo sin pérdida en modo Natural).</p>
         </div>
         <div class="toolbar">
           <button id="btn-save-voice" class="btn" type="button">Guardar configuración de voz</button>
@@ -1300,7 +1300,7 @@ export function renderMainDashboardHtml(params: {
 
       <div class="split-2">
         <div class="card">
-          <h3>1. Locutor / Voz (14 voces en español)</h3>
+          <h3>1. Locutor / Voz (20 voces en español y V2 Multilingües)</h3>
           <div style="display:flex;flex-direction:column;gap:12px;">
             <label class="field" for="voiceId">
               <span>Voz seleccionada</span>
@@ -1310,6 +1310,7 @@ export function renderMainDashboardHtml(params: {
               <label class="field" for="voicePitchHz">
                 <span>Tono (Pitch): <strong id="voice-pitch-label">0 Hz · Normal</strong></span>
                 <input type="range" id="voicePitchHz" min="-30" max="30" step="1" value="0" />
+                <span class="sub">Dejá en 0 Hz para la máxima naturalidad (mover el tono vuelve la voz más metálica).</span>
               </label>
               <label class="field" for="voiceRate">
                 <span>Velocidad: <strong id="voice-rate-label">1.00x</strong></span>

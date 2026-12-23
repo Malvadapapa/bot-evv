@@ -4,6 +4,19 @@ Todas las novedades, mejoras y correcciones del bot de WhatsApp para grupos.
 
 ---
 
+## [v2.3.0] - 2026-12-23
+### ✨ Novedades y Mejoras
+- **Audio de calidad de estudio (Opus directo sin pérdida):** En modo `natural`, Bot-EVV pide `webm-24khz-16bit-mono-opus` a Microsoft Edge y lo remuxea a OGG con `-c:a copy` (0% doble compresión), y usa `96 kbps MP3 -> 64k Opus (-application audio)` para filtros y fallback.
+- **Formato SSML idéntico a Vivepop + 6 voces nuevas:** `formatEdgeVoiceName()` envía el nombre oficial `Microsoft Server Speech Text to Speech Voice (...)`. Catálogo ampliado a **20 voces** sumando las 4 **V2 Multilingües** (*Andrew, Brian, Ava, Emma*) y 2 rioplatenses (*Mateo, Valentina*).
+- **Escucha real de notas de voz:** La transcripción de audios entrantes ya no depende de `voiceEnabled`, descarga con `reuploadRequest` de Baileys y etiqueta `(nota de voz transcripta): ...` para que el LLM responda a lo escuchado.
+
+### 🔧 Correcciones
+- `DEFAULT_VOICE_CONFIG.voiceEnabled` pasa a `true` (solo responde con audio ante audio entrante, pedido explícito o `/voz`; `voiceRandomChancePct` sigue en `0%`).
+- Actualizada la regla en `chat_system` (`character.ts` y `prompt-config.service.ts`) para que no diga *"no tengo oídos"* cuando recibió una transcripción real.
+- Aviso en el slider de Tono del panel recomendando dejar `0 Hz` para máxima naturalidad.
+
+---
+
 ## [v2.2.3] - 2026-12-23
 ### ✨ Novedades y Mejoras
 - **Versión dinámica en el header del panel:** Ahora se muestra `vX.Y.Z` en el `<title>`, en el sidebar (`#header-version-badge`) y en una barra superior visible en todas las pestañas (`#top-version-badge`), actualizándose en vivo desde `/api/qr-svg` y `/status?format=json`.

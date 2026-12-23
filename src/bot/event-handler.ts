@@ -359,9 +359,12 @@ export class EventHandler {
             (botLidNum && quoted.participant.includes(botLidNum)))
       );
 
-      if (incomingIsAudio && this.config.ttsService?.isEnabled) {
+      if (incomingIsAudio && this.config.ttsService) {
         const voiceCfg = this.config.ttsService.getConfig();
         const audioSecs = getAudioDurationSeconds(msg);
+        console.log(
+          `🎙️ [Voice] Audio entrante de ${pushName} (${audioSecs}s) · quotingBot=${isQuotingBot} · voiceEnabled=${this.config.ttsService.isEnabled}`
+        );
         if (
           voiceCfg.voiceTranscribeIncoming &&
           audioSecs <= 65 &&
@@ -375,15 +378,34 @@ export class EventHandler {
               ? this.config.aiService.isFreeApiAvailable()
               : true;
 
+          const silentLogger: any = {
+            level: 'silent',
+            trace() {},
+            debug() {},
+            info() {},
+            warn() {},
+            error() {},
+            fatal() {},
+            child() {
+              return this;
+            }
+          };
+          const dlCtx = {
+            logger: silentLogger,
+            reuploadRequest: sock.updateMediaMessage
+          };
+
           let transcript = '';
+          let transcriptProvider = '';
           let rawBuf: Buffer | null = null;
           if (freeAvailable && this.config.groqApiKey) {
             try {
-              rawBuf = (await downloadMediaMessage(msg, 'buffer', {})) as Buffer;
+              rawBuf = (await downloadMediaMessage(msg, 'buffer', {}, dlCtx)) as Buffer;
               transcript = await this.config.ttsService.transcribeAudioWithGroq(
                 rawBuf,
                 this.config.groqApiKey
               );
+              if (transcript) transcriptProvider = 'groq-whisper';
             } catch (err: any) {
               console.warn(`⚠️ [Voice] Error transcribiendo con Groq Whisper:`, err?.message || err);
             }
@@ -396,7 +418,7 @@ export class EventHandler {
           ) {
             try {
               if (!rawBuf) {
-                rawBuf = (await downloadMediaMessage(msg, 'buffer', {})) as Buffer;
+                rawBuf = (await downloadMediaMessage(msg, 'buffer', {}, dlCtx)) as Buffer;
               }
               transcript = await this.config.aiService.transcribeAudioWithGemini(
                 rawBuf,
@@ -404,6 +426,7 @@ export class EventHandler {
                 isSenderAdmin && voiceCfg.voiceAdminBypassQuota,
                 remoteJid
               );
+              if (transcript) transcriptProvider = 'gemini-stt';
             } catch (err: any) {
               console.warn(`⚠️ [Voice] Error transcribiendo con Gemini STT:`, err?.message || err);
             }
@@ -414,7 +437,8 @@ export class EventHandler {
           }
 
           if (transcript) {
-            text = `[audio] ${transcript}`;
+            console.log(`🎧 [Voice] Transcripción OK (${transcriptProvider}): "${transcript.slice(0, 80)}"`);
+            text = `(nota de voz transcripta): ${transcript}`;
             // Persist transcript so history/summary/RAG see what was said
             this.config.messageRepo.save({
               id: msgId,
@@ -428,6 +452,8 @@ export class EventHandler {
             if (nameRegex.test(transcript) || /\bmequetrefe\b/i.test(transcript)) {
               isMentioned = true;
             }
+          } else if (isQuotingBot) {
+            text = '(te mandó una nota de voz pero el audio llegó vacío o no se pudo transcribir)';
           }
         }
         if (isQuotingBot || isMentioned) {

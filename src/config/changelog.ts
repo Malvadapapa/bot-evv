@@ -12,19 +12,33 @@ export interface ReleaseNote {
 }
 
 export const CURRENT_VERSION: ReleaseNote = {
-  version: '2.2.3',
+  version: '2.3.0',
   date: '23/12/2026',
-  title: 'Versión en vivo visible en el header y barra superior del panel web',
+  title: 'Voces ultra naturales (Opus directo sin pérdida) y escucha real de notas de voz',
   broadcast: true,
   highlights: [
-    'El dashboard ahora muestra la versión activa en la pestaña del navegador, el sidebar y una barra superior visible en todas las secciones, actualizándose automáticamente tras cada deploy'
+    'Calidad de voz mejorada al máximo: ahora usa Opus directo de Microsoft Edge sin doble compresión en modo Natural (y MP3 96 kbps -> Opus 64 kbps en filtros), más el nombre oficial SSML de Vivepop',
+    '6 voces nuevas agregadas al selector: 4 voces V2 Multilingües ultra naturales (Andrew, Brian, Ava, Emma) + 2 rioplatenses de Uruguay (Mateo y Valentina)',
+    'Escucha real de notas de voz entrantes: ahora transcribe siempre con Groq Whisper (gratis) o Gemini STT (si aplica), incluso si las respuestas en audio están apagadas, y responde directo a lo que dijiste'
   ],
   fixes: [
-    'Reemplazado el texto estático "Panel v2.0" por la versión dinámica real de Mequetrefe'
+    'Respuestas con voz activadas por defecto cuando le mandan un audio o lo piden con /voz (las charlas de texto siguen siendo texto)',
+    'Corregida la regla del prompt que hacía que Mequetrefe dijera "no tengo oídos" ante audios transcriptos y agregado soporte de reuploadRequest al descargar medias de Baileys'
   ]
 };
 
 export const CHANGELOG_HISTORY: ReleaseNote[] = [
+  {
+    version: '2.2.3',
+    date: '23/12/2026',
+    title: 'Versión en vivo visible en el header y barra superior del panel web',
+    highlights: [
+      'El dashboard ahora muestra la versión activa en la pestaña del navegador, el sidebar y una barra superior visible en todas las secciones, actualizándose automáticamente tras cada deploy'
+    ],
+    fixes: [
+      'Reemplazado el texto estático "Panel v2.0" por la versión dinámica real de Mequetrefe'
+    ]
+  },
   {
     version: '2.2.2',
     date: '23/12/2026',

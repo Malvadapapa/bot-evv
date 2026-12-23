@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import ffmpegPathModule from 'ffmpeg-static';
-import { synthesizeEdgeMp3 } from './edge-tts.client.js';
+import { synthesizeEdgeAudio } from './edge-tts.client.js';
 
 export type VoiceFxId = 'natural' | 'robot' | 'chipmunk' | 'giant' | 'radio' | 'alien';
 
@@ -34,11 +34,18 @@ export interface VoiceConfig {
 }
 
 /**
- * Exact 14 Microsoft Edge Neural Spanish voices curated in Vivepop.
+ * 20 Microsoft Edge Neural voices: 4 V2 Multilingual (ultra natural in Spanish),
+ * 2 Argentina, 2 Uruguay (Rioplatense), plus remaining Vivepop Spanish voices.
  */
 export const EDGE_SPANISH_VOICES: VoiceCatalogEntry[] = [
+  { id: 'en-US-AndrewMultilingualNeural', name: 'Andrew V2 · Multilingüe (Hombre, Ultra natural)', locale: 'es-AR', gender: 'male' },
+  { id: 'en-US-BrianMultilingualNeural', name: 'Brian V2 · Multilingüe (Hombre, Casual)', locale: 'es-AR', gender: 'male' },
+  { id: 'en-US-AvaMultilingualNeural', name: 'Ava V2 · Multilingüe (Mujer, Expresiva)', locale: 'es-AR', gender: 'female' },
+  { id: 'en-US-EmmaMultilingualNeural', name: 'Emma V2 · Multilingüe (Mujer, Alegre)', locale: 'es-AR', gender: 'female' },
+  { id: 'es-AR-ElenaNeural', name: 'Elena · Argentina (Mujer · Default Vivepop)', locale: 'es-AR', gender: 'female' },
   { id: 'es-AR-TomasNeural', name: 'Tomás · Argentina (Hombre)', locale: 'es-AR', gender: 'male' },
-  { id: 'es-AR-ElenaNeural', name: 'Elena · Argentina (Mujer)', locale: 'es-AR', gender: 'female' },
+  { id: 'es-UY-MateoNeural', name: 'Mateo · Uruguay / Rioplatense (Hombre)', locale: 'es-UY', gender: 'male' },
+  { id: 'es-UY-ValentinaNeural', name: 'Valentina · Uruguay / Rioplatense (Mujer)', locale: 'es-UY', gender: 'female' },
   { id: 'es-MX-JorgeNeural', name: 'Jorge · México (Hombre)', locale: 'es-MX', gender: 'male' },
   { id: 'es-MX-DaliaNeural', name: 'Dalia · México (Mujer)', locale: 'es-MX', gender: 'female' },
   { id: 'es-ES-AlvaroNeural', name: 'Álvaro · España (Hombre)', locale: 'es-ES', gender: 'male' },
@@ -66,7 +73,7 @@ export const VOICE_FX_CATALOG: VoiceFxEntry[] = [
 ];
 
 export const DEFAULT_VOICE_CONFIG: VoiceConfig = {
-  voiceEnabled: false,
+  voiceEnabled: true,
   voiceId: 'es-AR-TomasNeural',
   voiceFx: 'natural',
   voiceRate: 1.0,
@@ -150,6 +157,52 @@ function getFilterChainForFx(fx: VoiceFxId): string | null {
 }
 
 /**
+ * Remuxes Microsoft Edge's native WebM/Opus stream directly into OGG/Opus (0% quality loss).
+ */
+export async function convertWebmOpusToOgg(webmBuffer: Buffer): Promise<Buffer> {
+  const ffmpegPath = resolveFfmpegPath();
+  if (!ffmpegPath) {
+    throw new Error('Binario ffmpeg-static no encontrado en el sistema.');
+  }
+
+  const args = ['-hide_banner', '-loglevel', 'error', '-f', 'webm', '-i', 'pipe:0', '-vn', '-c:a', 'copy', '-f', 'ogg', 'pipe:1'];
+  return new Promise<Buffer>((resolve, reject) => {
+    const proc = spawn(ffmpegPath, args, { shell: false, stdio: ['pipe', 'pipe', 'pipe'] });
+    const outChunks: Buffer[] = [];
+    const errChunks: Buffer[] = [];
+
+    const timer = setTimeout(() => {
+      try {
+        proc.kill('SIGKILL');
+      } catch {}
+      reject(new Error('Timeout remuxeando WebM/Opus a OGG con ffmpeg'));
+    }, 20_000);
+
+    proc.stdout.on('data', (chunk: Buffer) => outChunks.push(chunk));
+    proc.stderr.on('data', (chunk: Buffer) => errChunks.push(chunk));
+    proc.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    proc.on('close', (code) => {
+      clearTimeout(timer);
+      if (code !== 0) {
+        const errText = Buffer.concat(errChunks).toString('utf8').trim();
+        return reject(new Error(`ffmpeg remux terminó con código ${code}: ${errText || 'error desconocido'}`));
+      }
+      const ogg = Buffer.concat(outChunks);
+      if (ogg.length < 100 || ogg.subarray(0, 4).toString('ascii') !== 'OggS') {
+        return reject(new Error('La salida de remux no es un archivo OGG/Opus válido.'));
+      }
+      resolve(ogg);
+    });
+
+    proc.stdin.on('error', () => {});
+    proc.stdin.end(webmBuffer);
+  });
+}
+
+/**
  * Converts an MP3 buffer into a WhatsApp-compliant mono OGG/Opus voice note (PTT) using ffmpeg-static.
  */
 export async function convertMp3ToWhatsAppOgg(
@@ -166,7 +219,23 @@ export async function convertMp3ToWhatsAppOgg(
   if (filterChain) {
     args.push('-af', filterChain);
   }
-  args.push('-c:a', 'libopus', '-b:a', '48k', '-vbr', 'on', '-ar', '48000', '-ac', '1', '-f', 'ogg', 'pipe:1');
+  args.push(
+    '-c:a',
+    'libopus',
+    '-b:a',
+    '64k',
+    '-vbr',
+    'on',
+    '-application',
+    'audio',
+    '-ar',
+    '48000',
+    '-ac',
+    '1',
+    '-f',
+    'ogg',
+    'pipe:1'
+  );
 
   return new Promise<Buffer>((resolve, reject) => {
     const proc = spawn(ffmpegPath, args, { shell: false, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -244,11 +313,31 @@ export class TtsService {
       throw new Error('No hay texto legible para convertir en audio.');
     }
 
-    const mp3 = await synthesizeEdgeMp3({
+    const rateStr = buildRateString(voiceRate);
+    const pitchStr = buildPitchString(voicePitchHz);
+
+    if (voiceFx === 'natural') {
+      try {
+        const webm = await synthesizeEdgeAudio({
+          text: cleanText,
+          voice: voiceId,
+          rate: rateStr,
+          pitch: pitchStr,
+          outputFormat: 'webm-24khz-16bit-mono-opus'
+        });
+        const oggBuffer = await convertWebmOpusToOgg(webm);
+        return { oggBuffer, cleanText, voiceId, voiceFx };
+      } catch (err: any) {
+        console.warn('⚠️ [Voice] Remux Opus directo falló, usando MP3 96k -> Opus 64k:', err?.message || err);
+      }
+    }
+
+    const mp3 = await synthesizeEdgeAudio({
       text: cleanText,
       voice: voiceId,
-      rate: buildRateString(voiceRate),
-      pitch: buildPitchString(voicePitchHz)
+      rate: rateStr,
+      pitch: pitchStr,
+      outputFormat: 'audio-24khz-96kbitrate-mono-mp3'
     });
 
     const oggBuffer = await convertMp3ToWhatsAppOgg(mp3, voiceFx);

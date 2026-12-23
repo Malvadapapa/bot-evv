@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generateSecMsGecV2 } from '../../src/services/edge-tts.client.js';
+import { generateSecMsGecV2, formatEdgeVoiceName } from '../../src/services/edge-tts.client.js';
 import {
   sanitizeTextForTts,
   TtsService,
@@ -38,7 +38,13 @@ test('WhatsApp Voice Notes (Edge Neural TTS, Vivepop Filters, Audio Context & Da
       token,
       '860630124392D133-BADB09B4D1D777BBA2DF5FAB786ECF2308191B550840E0B027B7B053FAD1FC02'
     );
-    assert.equal(EDGE_SPANISH_VOICES.length, 14);
+    assert.equal(
+      formatEdgeVoiceName('es-AR-ElenaNeural'),
+      'Microsoft Server Speech Text to Speech Voice (es-AR, ElenaNeural)'
+    );
+    assert.equal(EDGE_SPANISH_VOICES.length, 20);
+    assert.ok(EDGE_SPANISH_VOICES.some((v) => v.id === 'en-US-AndrewMultilingualNeural'));
+    assert.ok(EDGE_SPANISH_VOICES.some((v) => v.id === 'es-UY-MateoNeural'));
     assert.equal(VOICE_FX_CATALOG.length, 6);
   });
 

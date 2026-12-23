@@ -296,12 +296,37 @@ function buildMuid(): string {
   return crypto.randomBytes(16).toString('hex').toUpperCase();
 }
 
+export type EdgeOutputFormat =
+  | 'webm-24khz-16bit-mono-opus'
+  | 'audio-24khz-96kbitrate-mono-mp3'
+  | 'audio-24khz-48kbitrate-mono-mp3';
+
+/**
+ * Converts short Edge voice IDs (e.g. "es-AR-ElenaNeural") to the official long SSML name
+ * used by Microsoft Edge / Vivepop's edge_tts.
+ */
+export function formatEdgeVoiceName(shortOrFull: string): string {
+  const raw = (shortOrFull || '').trim();
+  const match = raw.match(/^([a-z]{2,})-([A-Z]{2,})-(.+Neural)$/);
+  if (!match) return raw;
+  const lang = match[1];
+  let region = match[2];
+  let name = match[3];
+  const dashIdx = name.indexOf('-');
+  if (dashIdx !== -1) {
+    region = `${region}-${name.slice(0, dashIdx)}`;
+    name = name.slice(dashIdx + 1);
+  }
+  return `Microsoft Server Speech Text to Speech Voice (${lang}-${region}, ${name})`;
+}
+
 export interface EdgeTtsSynthesizeOptions {
   text: string;
   voice: string;
   rate?: string;    // e.g. "+0%", "+15%", "-10%"
   pitch?: string;   // e.g. "+0Hz", "+15Hz", "-15Hz"
   volume?: string;  // e.g. "+0%"
+  outputFormat?: EdgeOutputFormat;
   timeoutMs?: number;
 }
 
@@ -315,6 +340,8 @@ function synthesizeOnce(opts: EdgeTtsSynthesizeOptions): Promise<Buffer> {
   const rate = opts.rate || '+0%';
   const pitch = opts.pitch || '+0Hz';
   const volume = opts.volume || '+0%';
+  const outputFormat: EdgeOutputFormat = opts.outputFormat || 'audio-24khz-96kbitrate-mono-mp3';
+  const ssmlVoiceName = formatEdgeVoiceName(opts.voice);
   const timestamp = buildEdgeDateString();
 
   const configPayload =
@@ -329,15 +356,15 @@ function synthesizeOnce(opts: EdgeTtsSynthesizeOptions): Promise<Buffer> {
               sentenceBoundaryEnabled: 'false',
               wordBoundaryEnabled: 'true'
             },
-            outputFormat: 'audio-24khz-48kbitrate-mono-mp3'
+            outputFormat
           }
         }
       }
     });
 
   const ssml =
-    `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='es-AR'>` +
-    `<voice name='${escapeXml(opts.voice)}'>` +
+    `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>` +
+    `<voice name='${escapeXml(ssmlVoiceName)}'>` +
     `<prosody pitch='${escapeXml(pitch)}' rate='${escapeXml(rate)}' volume='${escapeXml(volume)}'>` +
     `${escapeXml(opts.text)}` +
     `</prosody></voice></speak>`;
@@ -442,13 +469,15 @@ function synthesizeOnce(opts: EdgeTtsSynthesizeOptions): Promise<Buffer> {
 }
 
 /**
- * Synthesizes Spanish/multilingual speech via Microsoft Edge Neural TTS (free) into an MP3 Buffer.
+ * Synthesizes speech via Microsoft Edge Neural TTS (free) into an audio Buffer (WebM/Opus or MP3).
  * Automatically retries once if Microsoft rejects due to clock skew or transient close.
  */
-export async function synthesizeEdgeMp3(opts: EdgeTtsSynthesizeOptions): Promise<Buffer> {
+export async function synthesizeEdgeAudio(opts: EdgeTtsSynthesizeOptions): Promise<Buffer> {
   try {
     return await synthesizeOnce(opts);
-  } catch (err) {
+  } catch {
     return await synthesizeOnce(opts);
   }
 }
+
+export const synthesizeEdgeMp3 = synthesizeEdgeAudio;
