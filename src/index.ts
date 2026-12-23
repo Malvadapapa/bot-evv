@@ -1,6 +1,7 @@
 import fs from 'fs';
 import { Boom } from '@hapi/boom';
 import makeWASocket, {
+  Browsers,
   DisconnectReason,
   fetchLatestBaileysVersion,
   useMultiFileAuthState,
@@ -71,8 +72,27 @@ let connectedAt: number | null = null;
 let lastMessageAt: number | null = null;
 let lastDisconnectCode: number | null = null;
 let currentQr: string | null = null;
+let currentPairingCode: string | null = null;
+let pendingPairingPhone: string | null = null;
+let pairingResolvers: Array<(res: { ok: boolean; code?: string; error?: string }) => void> = [];
 let activeBotNumber: string | null = null;
 let loggedOutAutoResetDone = false;
+
+function formatPairingCode(raw: string): string {
+  const clean = (raw || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  if (clean.length === 8) return `${clean.slice(0, 4)}-${clean.slice(4)}`;
+  return clean || raw;
+}
+
+function resolvePairingWaiters(res: { ok: boolean; code?: string; error?: string }): void {
+  const waiters = pairingResolvers;
+  pairingResolvers = [];
+  for (const resolve of waiters) {
+    try {
+      resolve(res);
+    } catch {}
+  }
+}
 
 function getAuthDir(): string {
   return fs.existsSync('./auth_info_baileys') ? './auth_info_baileys' : './auth_info_poc';
@@ -413,16 +433,63 @@ function forceReconnect(): void {
       : '🔄 [Reconnect] Reconexión manual solicitada desde el panel web.'
   );
   loggedOutAutoResetDone = false;
-  reconnectController.cancel();
+  reconnectController.reset();
   scheduler.stop();
   connectionState = 'CONNECTING';
   currentQr = null;
+  currentPairingCode = null;
+  pendingPairingPhone = null;
+  resolvePairingWaiters({ ok: false, error: 'Reconexión manual iniciada' });
   teardownCurrentSocket();
   if (wasLoggedOut) {
     clearAuthDir(authDir);
   }
   startBot().catch((err) => {
     console.error('❌ Error en reconexión manual:', err?.message || err);
+  });
+}
+
+async function requestPhonePairing(
+  rawPhone: string
+): Promise<{ ok: boolean; code?: string; error?: string }> {
+  const cleanPhone = (rawPhone || '').replace(/\D/g, '');
+  if (cleanPhone.length < 8 || cleanPhone.length > 16) {
+    return {
+      ok: false,
+      error: 'Número inválido. Usá formato internacional solo con dígitos (ej: 5493511234567).'
+    };
+  }
+  if (connectionState === 'CONNECTED') {
+    return { ok: false, error: 'WhatsApp ya está conectado.' };
+  }
+
+  console.log(`🔑 [Auth] Solicitando código de vinculación telefónica para ${cleanPhone}...`);
+  reconnectController.reset();
+  scheduler.stop();
+  loggedOutAutoResetDone = false;
+  currentQr = null;
+  currentPairingCode = null;
+  pendingPairingPhone = cleanPhone;
+  connectionState = 'CONNECTING';
+  teardownCurrentSocket();
+  clearAuthDir(getAuthDir());
+
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      resolvePairingWaiters({
+        ok: false,
+        error: 'Tiempo agotado esperando el código de WhatsApp. Probá de nuevo en unos segundos.'
+      });
+    }, 15_000);
+
+    pairingResolvers.push((res) => {
+      clearTimeout(timer);
+      resolve(res);
+    });
+
+    startBot().catch((err) => {
+      resolvePairingWaiters({ ok: false, error: err?.message || 'Error iniciando vinculación' });
+    });
   });
 }
 
@@ -440,6 +507,7 @@ const statusServer = new StatusServer({
       lastMessageAt,
       lastDisconnectCode,
       currentQr,
+      pairingCode: currentPairingCode,
       reconnectAttempt: recState.attempt,
       nextRetryAt: recState.nextRetryAt,
       botNumber: activeBotNumber,
@@ -450,6 +518,7 @@ const statusServer = new StatusServer({
   onReconnect: () => {
     forceReconnect();
   },
+  onRequestPairingCode: (phone) => requestPhonePairing(phone),
   getConfig: () => ({ ...runtimeConfig }),
   updateConfig: (patch) => {
     runtimeConfig = { ...runtimeConfig, ...patch };
@@ -737,6 +806,7 @@ async function startBot(): Promise<void> {
     version,
     logger: pino({ level: 'silent' }),
     auth: state,
+    browser: Browsers.ubuntu('Chrome'),
     printQRInTerminal: false,
     generateHighQualityLinkPreview: false
   });
@@ -750,11 +820,30 @@ async function startBot(): Promise<void> {
     const { connection, lastDisconnect, qr } = update;
 
     if (qr) {
-      currentQr = qr;
-      connectionState = 'WAITING_QR';
-      console.log('\n📲 ESCANEA ESTE CÓDIGO QR PARA VINCULAR EL BOT:');
-      qrcode.generate(qr, { small: true });
-      console.log('Abre WhatsApp > Dispositivos vinculados > Vincular un dispositivo.\n');
+      if (pendingPairingPhone && !state.creds.registered) {
+        const targetPhone = pendingPairingPhone;
+        pendingPairingPhone = null;
+        currentQr = null;
+        connectionState = 'WAITING_QR';
+        sock
+          .requestPairingCode(targetPhone)
+          .then((rawCode) => {
+            if (sock !== currentSocket) return;
+            currentPairingCode = formatPairingCode(rawCode);
+            console.log(`🔑 [Auth] Código de vinculación para ${targetPhone}: ${currentPairingCode}`);
+            resolvePairingWaiters({ ok: true, code: currentPairingCode });
+          })
+          .catch((err: any) => {
+            console.error('❌ [Auth] Error pidiendo código de vinculación:', err?.message || err);
+            resolvePairingWaiters({ ok: false, error: err?.message || 'Error generando código' });
+          });
+      } else {
+        currentQr = qr;
+        connectionState = 'WAITING_QR';
+        console.log('\n📲 ESCANEA ESTE CÓDIGO QR PARA VINCULAR EL BOT:');
+        qrcode.generate(qr, { small: true });
+        console.log('Abre WhatsApp > Dispositivos vinculados > Vincular un dispositivo.\n');
+      }
     }
 
     if (connection === 'close') {
@@ -763,8 +852,29 @@ async function startBot(): Promise<void> {
       lastDisconnectCode = statusCode;
       const isLoggedOut = statusCode === DisconnectReason.loggedOut;
 
+      // CRÍTICO: Al escanear QR o ingresar código, WhatsApp cierra con 515 (restartRequired)
+      // esperando reconexión inmediata (<1s) para completar el inicio de sesión.
+      if (statusCode === DisconnectReason.restartRequired && !isShuttingDown) {
+        console.log('🔄 [Reconnect] WhatsApp solicitó reinicio de sesión (515). Reconectando al instante...');
+        reconnectController.reset();
+        currentQr = null;
+        teardownCurrentSocket();
+        connectionState = 'CONNECTING';
+        setTimeout(() => {
+          if (!isShuttingDown) {
+            startBot().catch((err) => {
+              console.error('❌ Error reconectando tras 515:', err?.message || err);
+            });
+          }
+        }, 400);
+        return;
+      }
+
       if (isLoggedOut && !isShuttingDown) {
         currentQr = null;
+        currentPairingCode = null;
+        pendingPairingPhone = null;
+        resolvePairingWaiters({ ok: false, error: 'Sesión cerrada por WhatsApp (401).' });
         teardownCurrentSocket();
         if (!loggedOutAutoResetDone) {
           loggedOutAutoResetDone = true;
@@ -790,6 +900,11 @@ async function startBot(): Promise<void> {
         return;
       }
 
+      // Evitar que vencimientos de QR (408) escalen el backoff a 60s
+      if (statusCode === DisconnectReason.timedOut && connectionState === 'WAITING_QR') {
+        reconnectController.reset();
+      }
+
       connectionState = 'DISCONNECTED';
       teardownCurrentSocket();
       const plan = reconnectController.schedule(() => startBot());
@@ -802,6 +917,9 @@ async function startBot(): Promise<void> {
       reconnectController.reset();
       loggedOutAutoResetDone = false;
       currentQr = null;
+      currentPairingCode = null;
+      pendingPairingPhone = null;
+      resolvePairingWaiters({ ok: true });
       connectionState = 'CONNECTED';
       connectedAt = Date.now();
 

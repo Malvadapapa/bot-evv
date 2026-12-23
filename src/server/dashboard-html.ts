@@ -249,6 +249,29 @@ export function baseDashboardStyles(): string {
       margin: 12px 0;
     }
     .qr-svg svg { display: block; width: 240px; height: 240px; }
+    .pair-panel {
+      margin-top: 12px;
+      padding: 14px;
+      border-radius: 12px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      text-align: left;
+    }
+    .pair-code-box {
+      margin-top: 10px;
+      padding: 12px;
+      border-radius: 10px;
+      background: #0f2544;
+      border: 1px solid #3b82f6;
+      text-align: center;
+    }
+    .pair-code-value {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 1.6rem;
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      color: #93c5fd;
+    }
 
     /* Forms */
     .field { display: flex; flex-direction: column; gap: 5px; font-size: 0.82rem; color: #cbd5e1; }
@@ -536,8 +559,17 @@ export function renderMainDashboardHtml(params: {
   hasMetrics: boolean;
   hasManagement: boolean;
   hasGroups?: boolean;
+  hasPairing?: boolean;
 }): string {
-  const { snap, qrSvg, hasConfig, hasMetrics, hasManagement, hasGroups = false } = params;
+  const {
+    snap,
+    qrSvg,
+    hasConfig,
+    hasMetrics,
+    hasManagement,
+    hasGroups = false,
+    hasPairing = false
+  } = params;
   const badgeClass =
     snap.state === 'CONNECTED'
       ? 'ok'
@@ -642,7 +674,27 @@ export function renderMainDashboardHtml(params: {
             <p id="status-feedback" class="muted small" style="margin-top:10px;"></p>
           </div>
 
-          <div id="qr-container" class="qr-box">${qrInitialHtml}</div>
+          <div>
+            <div id="qr-container" class="qr-box">${qrInitialHtml}</div>
+            ${
+              hasPairing
+                ? `<div id="pair-phone-panel" class="pair-panel ${snap.state === 'CONNECTED' ? 'hidden' : ''}">
+              <h3 style="margin:0 0 4px;">📱 O vincular con número de teléfono</h3>
+              <p class="muted small" style="margin:0 0 10px;">Si el QR se traba en "Iniciando sesión", pedí un código de 8 dígitos.</p>
+              <form id="pair-phone-form" style="display:flex;gap:8px;flex-wrap:wrap;">
+                <label for="pair-phone-input" class="sr-only">Número de WhatsApp internacional</label>
+                <input id="pair-phone-input" type="text" placeholder="Ej: 5493511234567 (sin + ni espacios)" style="flex:1;min-width:190px;" />
+                <button id="btn-pair-phone" class="btn secondary" type="submit">Pedir código</button>
+              </form>
+              <div id="pair-code-box" class="pair-code-box ${snap.pairingCode ? '' : 'hidden'}">
+                <div class="label">Código de vinculación</div>
+                <div id="pair-code-value" class="pair-code-value">${escapeHtml(snap.pairingCode || '')}</div>
+                <div class="sub">WhatsApp &gt; Dispositivos vinculados &gt; Vincular un dispositivo &gt; Vincular con el número de teléfono</div>
+              </div>
+            </div>`
+                : ''
+            }
+          </div>
         </div>
 
         ${
@@ -1129,6 +1181,20 @@ export function renderMainDashboardHtml(params: {
         }
         lastConnectionState = d.state;
         lastGroupsCount = nextCount;
+        const pairPanel = document.getElementById('pair-phone-panel');
+        const pairCodeBox = document.getElementById('pair-code-box');
+        const pairCodeVal = document.getElementById('pair-code-value');
+        if (pairPanel) {
+          pairPanel.classList.toggle('hidden', d.state === 'CONNECTED');
+        }
+        if (pairCodeBox && pairCodeVal) {
+          if (d.state === 'CONNECTED' || !d.pairingCode) {
+            pairCodeBox.classList.add('hidden');
+          } else {
+            pairCodeVal.textContent = d.pairingCode;
+            pairCodeBox.classList.remove('hidden');
+          }
+        }
         const qrBox = document.getElementById('qr-container');
         if (d.state === 'WAITING_QR' && d.svg) {
           if (lastQrHash !== d.qrHash || !qrBox.querySelector('.qr-svg')) {
@@ -1148,6 +1214,40 @@ export function renderMainDashboardHtml(params: {
       } catch {}
     }
     setInterval(pollStatus, 4000);
+
+    // --- Phone Pairing Code ---
+    const pairForm = document.getElementById('pair-phone-form');
+    if (pairForm) {
+      pairForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const input = document.getElementById('pair-phone-input');
+        const btn = document.getElementById('btn-pair-phone');
+        const codeBox = document.getElementById('pair-code-box');
+        const codeVal = document.getElementById('pair-code-value');
+        const phoneNumber = (input.value || '').trim();
+        if (!phoneNumber) return;
+        btn.disabled = true;
+        showToast('Generando código de vinculación...', 'warn');
+        try {
+          const res = await fetch('/actions/pair-phone', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({ phoneNumber })
+          });
+          const data = await res.json();
+          if (res.ok && data.code) {
+            codeVal.textContent = data.code;
+            codeBox.classList.remove('hidden');
+            showToast('Código listo: ingresalo en tu WhatsApp', 'ok');
+          } else {
+            showToast('Error: ' + (data.error || 'no se pudo generar el código'), 'err');
+          }
+        } catch {
+          showToast('Error de red pidiendo código de vinculación', 'err');
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    }
 
     // --- Per-group Pause Switch Control ---
     if (hasGroups) {

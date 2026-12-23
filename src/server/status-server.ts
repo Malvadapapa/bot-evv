@@ -25,6 +25,7 @@ export interface BotStatusSnapshot {
   lastMessageAt: number | null;
   lastDisconnectCode: number | null;
   currentQr: string | null;
+  pairingCode?: string | null;
   reconnectAttempt: number;
   nextRetryAt: number | null;
   botNumber: string | null;
@@ -80,6 +81,9 @@ export interface StatusServerConfig {
   dashboardToken: string;
   getStatus: () => BotStatusSnapshot;
   onReconnect: () => void | Promise<void>;
+  onRequestPairingCode?: (
+    phoneNumber: string
+  ) => Promise<{ ok: boolean; code?: string; error?: string }>;
   getConfig?: () => RuntimeBotConfig;
   updateConfig?: (patch: Partial<RuntimeBotConfig>) => RuntimeBotConfig | Promise<RuntimeBotConfig>;
   listModels?: (refresh?: boolean) => Promise<ModelCatalogResult>;
@@ -209,6 +213,10 @@ const memorySchema = z.object({
 const groupPauseSchema = z.object({
   groupJid: z.string().min(5).max(150),
   paused: z.boolean()
+});
+
+const pairPhoneSchema = z.object({
+  phoneNumber: z.string().min(8).max(24)
 });
 
 const COOKIE_NAME = 'mequetrefe_dash';
@@ -409,6 +417,7 @@ export class StatusServer {
       lastMessageFormatted: formatTimestampCordoba(snap.lastMessageAt),
       lastDisconnectCode: snap.lastDisconnectCode,
       hasQr: Boolean(snap.currentQr),
+      pairingCode: snap.pairingCode ?? null,
       qrHash,
       svg,
       reconnectAttempt: snap.reconnectAttempt,
@@ -432,7 +441,8 @@ export class StatusServer {
           this.config.listAliases ||
           this.config.listMemories
       ),
-      hasGroups: Boolean(this.config.listGroups && this.config.setGroupPaused)
+      hasGroups: Boolean(this.config.listGroups && this.config.setGroupPaused),
+      hasPairing: Boolean(this.config.onRequestPairingCode)
     });
   }
 
@@ -753,6 +763,27 @@ export class StatusServer {
         console.error('❌ [StatusServer] Error en acción reconnect:', err?.message || err);
       });
       return this.sendJson(res, 200, { ok: true, message: 'Reconexión iniciada' });
+    }
+
+    if (method === 'POST' && pathname === '/actions/pair-phone') {
+      if (!this.config.onRequestPairingCode) {
+        return this.sendJson(res, 404, { error: 'Not configured' });
+      }
+      let body: unknown;
+      try {
+        body = await this.readJsonBody(req);
+      } catch {
+        return this.sendJson(res, 400, { error: 'JSON inválido' });
+      }
+      const parsed = pairPhoneSchema.safeParse(body);
+      if (!parsed.success) {
+        return this.sendJson(res, 400, { error: 'Número de teléfono inválido (ej: 5493511234567)' });
+      }
+      const result = await this.config.onRequestPairingCode(parsed.data.phoneNumber);
+      if (!result.ok) {
+        return this.sendJson(res, 400, result);
+      }
+      return this.sendJson(res, 200, result);
     }
 
     this.sendJson(res, 404, { error: 'Not Found' });

@@ -120,7 +120,11 @@ test('StatusServer Security/QR & ReconnectController Backoff Tests', async (t) =
       }),
       testModels: async () => [
         { name: 'Groq (qwen/qwen3.8-27b)', ok: true, latencyMs: 420, detail: 'OK' }
-      ]
+      ],
+      onRequestPairingCode: async (phoneNumber) => ({
+        ok: true,
+        code: phoneNumber.length >= 10 ? 'ABCD-1234' : undefined
+      })
     });
 
     const addr = await srv.start();
@@ -200,6 +204,7 @@ test('StatusServer Security/QR & ReconnectController Backoff Tests', async (t) =
       assert.match(landingHtml, /WAITING_QR/);
       assert.match(landingHtml, /<svg/i);
       assert.match(landingHtml, /id="geminiModel"/);
+      assert.match(landingHtml, /id="pair-phone-input"/);
       assert.match(landingHtml, /Reconectar/);
       assert.doesNotMatch(landingHtml, /\/actions\/logout/);
 
@@ -227,6 +232,30 @@ test('StatusServer Security/QR & ReconnectController Backoff Tests', async (t) =
       });
       assert.strictEqual(recRes.status, 200);
       assert.strictEqual(reconnectCount, 1);
+
+      // /actions/pair-phone auth + validation + success
+      const unauthPair = await fetch(`${baseUrl}/actions/pair-phone`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phoneNumber: '5493511234567' })
+      });
+      assert.strictEqual(unauthPair.status, 401);
+
+      const badPair = await fetch(`${baseUrl}/actions/pair-phone`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phoneNumber: '123' })
+      });
+      assert.strictEqual(badPair.status, 400);
+
+      const okPair = await fetch(`${baseUrl}/actions/pair-phone`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phoneNumber: '5493511234567' })
+      });
+      assert.strictEqual(okPair.status, 200);
+      const okPairJson = (await okPair.json()) as any;
+      assert.strictEqual(okPairJson.code, 'ABCD-1234');
 
       // /actions/logout does not exist (404)
       const logoutRes = await fetch(`${baseUrl}/actions/logout`, {

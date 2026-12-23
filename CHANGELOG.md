@@ -4,6 +4,16 @@ Todas las novedades, mejoras y correcciones del bot de WhatsApp para grupos.
 
 ---
 
+## [v2.0.2] - 2026-12-23
+### ✨ Novedades y Mejoras
+- **Vinculación por número de teléfono en el panel web:** Nueva opción en `Estado y QR` (`POST /actions/pair-phone`) que genera el código de 8 dígitos de Baileys (`sock.requestPairingCode`) como alternativa al QR.
+
+### 🔧 Correcciones
+- **Fix crítico de reconexión tras `515 restartRequired`:** WhatsApp cierra con `515` al escanear el QR esperando reconexión inmediata (<1s). Ahora `src/index.ts` resetea el backoff y reconecta en 400 ms, evitando el cuelgue en *"Iniciando sesión..."*.
+- Los timeouts `408` mientras se espera un QR ya no escalan el backoff a 60 segundos.
+
+---
+
 ## [v2.0.1] - 2026-12-23
 ### ✨ Novedades y Mejoras
 - **Switch de pausa de respuestas por grupo en el panel web:** Nueva tarjeta dinámica en `Estado y QR` (`GET /api/groups`, `POST /api/groups/pause`) que sincroniza los nombres reales de los grupos activos al conectar WhatsApp y permite pausar/reactivar respuestas por grupo en SQLite (`authorized_groups.is_paused`) sin desconectar el bot ni dejar de guardar mensajes en silencio.
