@@ -1,0 +1,16 @@
+[
+  {
+    "subjectName": "EjemploIntegrante",
+    "kind": "interest",
+    "content": "Le gusta escuchar rock nacional y jugar videojuegos cooperativos los fines de semana.",
+    "tags": "musica, rock, videojuegos",
+    "importance": 4
+  },
+  {
+    "subjectName": "Grupo",
+    "kind": "running_joke",
+    "content": "Siempre se debate si el mate va dulce o amargo.",
+    "tags": "mate, debate, humor",
+    "importance": 3
+  }
+]

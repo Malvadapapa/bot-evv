@@ -29,9 +29,9 @@ test('Changelog, Multi-Group Scheduler & Context Isolation Suite', async (t) => 
     const message = buildUpdateBroadcastMessage(CURRENT_VERSION);
     assert.match(message, new RegExp(`¡Mequetrefe se actualizó a la versión v${CURRENT_VERSION.version}!`));
     assert.match(message, /Novedades y Mejoras:/);
-    assert.match(message, new RegExp(CURRENT_VERSION.highlights[0].slice(0, 20), 'i'));
+    assert.ok(message.toLowerCase().includes(CURRENT_VERSION.highlights[0].slice(0, 20).toLowerCase()));
     assert.match(message, /Correcciones y Ajustes:/);
-    assert.match(message, new RegExp(CURRENT_VERSION.fixes[0].slice(0, 20), 'i'));
+    assert.ok(message.toLowerCase().includes(CURRENT_VERSION.fixes[0].slice(0, 20).toLowerCase()));
     assert.match(message, /\/ayuda/);
 
     // Test Same-Day continuation
@@ -43,7 +43,7 @@ test('Changelog, Multi-Group Scheduler & Context Isolation Suite', async (t) => 
   await t.test('2. Meta AI prompt enforces strict group isolation without cross-chat memory', () => {
     const prompt = buildMetaAIPrompt('hola', 'Juan: che loco cómo va');
     assert.match(prompt, /Aislamiento: chat independiente/);
-    assert.match(prompt, /No uses memoria ni recuerdos de charlas anteriores/);
+    assert.match(prompt, /solo este contexto/);
     assert.match(prompt, /Contexto previo exclusivo de este grupo:/);
   });
 

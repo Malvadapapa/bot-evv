@@ -36,6 +36,11 @@ export class Database {
     } catch {
       // La columna ya existe, ignorar error
     }
+    try {
+      this.sqlite.exec('ALTER TABLE memory_items ADD COLUMN local_embedding_json TEXT;');
+    } catch {
+      // La columna ya existe, ignorar error
+    }
   }
 
   public static getInstance(dbPath?: string): Database {

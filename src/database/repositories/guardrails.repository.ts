@@ -425,7 +425,8 @@ export class GuardrailsRepository {
       'user_statistics',
       'messages',
       'mentions',
-      'summary_checkpoints'
+      'summary_checkpoints',
+      'memory_items'
     ];
 
     const backupData: Record<string, any[]> = {};

@@ -63,4 +63,18 @@ export class BirthdayRepository {
     `);
     return stmt.all(day, month) as unknown as StoredBirthday[];
   }
+
+  public getAll(): StoredBirthday[] {
+    const stmt = this.db.sqlite.prepare(`
+      SELECT user_jid as userJid, day, month, gender, user_name as userName, updated_at as updatedAt
+      FROM birthdays
+      ORDER BY month ASC, day ASC
+    `);
+    return stmt.all() as unknown as StoredBirthday[];
+  }
+
+  public delete(userJid: string): boolean {
+    const res = this.db.sqlite.prepare(`DELETE FROM birthdays WHERE user_jid = ?`).run(userJid);
+    return Number(res.changes ?? 0) > 0;
+  }
 }

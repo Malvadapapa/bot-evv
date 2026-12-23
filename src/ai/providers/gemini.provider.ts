@@ -1,0 +1,215 @@
+import type { AIProvider, ChatMessage, GenerateReplyOptions, ProviderReplyWithMeta } from '../types.js';
+import { ProviderError, parseRetryAfterMs } from '../types.js';
+import { buildSystemPrompt } from '../../config/character.js';
+import { formatChatHistoryEntry } from '../../utils/chat-format.js';
+
+const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
+
+export class GeminiProvider implements AIProvider {
+  public readonly name = 'Gemini API';
+
+  constructor(
+    private apiKey: string,
+    private model: string = 'gemini-3.1-flash-lite',
+    private fastModel: string = 'gemini-3.1-flash-lite',
+    private embeddingModel: string = 'gemini-embedding-001',
+    private defaultHistoryWindow: number = 20
+  ) {}
+
+  public get isConfigured(): boolean {
+    return Boolean(this.apiKey && this.apiKey.trim().length > 0);
+  }
+
+  public get defaultFastModel(): string {
+    return this.fastModel;
+  }
+
+  public get defaultModel(): string {
+    return this.model;
+  }
+
+  public get defaultEmbeddingModel(): string {
+    return this.embeddingModel;
+  }
+
+  public setModels(opts: { model?: string; fastModel?: string; embeddingModel?: string }): void {
+    if (opts.model?.trim()) this.model = opts.model.trim();
+    if (opts.fastModel?.trim()) this.fastModel = opts.fastModel.trim();
+    if (opts.embeddingModel?.trim()) this.embeddingModel = opts.embeddingModel.trim();
+  }
+
+  public async generateReply(
+    prompt: string,
+    history: ChatMessage[],
+    options?: GenerateReplyOptions
+  ): Promise<string> {
+    const res = await this.generateReplyWithMeta(prompt, history, options);
+    return res.text;
+  }
+
+  public async generateReplyWithMeta(
+    prompt: string,
+    history: ChatMessage[],
+    options?: GenerateReplyOptions
+  ): Promise<ProviderReplyWithMeta> {
+    if (!this.isConfigured) {
+      throw new ProviderError('GEMINI_API_KEY no configurada en .env', { provider: this.name });
+    }
+
+    const systemContent =
+      options?.systemPrompt ||
+      buildSystemPrompt({
+        userGender: options?.userGender,
+        userName: options?.userName,
+        isReplyingToBotJoke: options?.isReplyingToBotJoke,
+        personalityDirective: options?.personalityDirective,
+        relevantMemories: options?.relevantMemories,
+        intentHint: options?.intentHint,
+        allowSilence: options?.allowSilence
+      });
+
+    const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
+    const windowSize = options?.maxHistoryMessages ?? this.defaultHistoryWindow;
+
+    const pushTurn = (role: 'user' | 'model', text: string) => {
+      const last = contents[contents.length - 1];
+      if (last && last.role === role) {
+        last.parts[0].text += `\n${text}`;
+      } else {
+        contents.push({ role, parts: [{ text }] });
+      }
+    };
+
+    for (const msg of history.slice(-windowSize)) {
+      const role: 'user' | 'model' = msg.role === 'assistant' ? 'model' : 'user';
+      pushTurn(role, formatChatHistoryEntry(msg));
+    }
+
+    pushTurn('user', prompt);
+
+    const modelToUse = options?.modelOverride || this.model;
+    const timeoutMs = options?.timeoutMs ?? 25000;
+    const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(modelToUse)}:generateContent?key=${encodeURIComponent(this.apiKey)}`;
+
+    const generationConfig: Record<string, unknown> = {
+      temperature: options?.temperature ?? 0.7,
+      // Ensure headroom for Gemini 3.x thinking tokens so short prompts never return empty MAX_TOKENS
+      maxOutputTokens: Math.max(options?.maxTokens || 600, 256)
+    };
+    if (options?.responseFormat === 'json') {
+      generationConfig.responseMimeType = 'application/json';
+    }
+
+    try {
+      console.log(`✨ [GeminiProvider] Consultando ${modelToUse}...`);
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: systemContent }]
+          },
+          contents,
+          generationConfig
+        }),
+        signal: AbortSignal.timeout(timeoutMs)
+      });
+
+      if (!response.ok) {
+        const errText = await response.text().catch(() => '');
+        const retryAfterMs = parseRetryAfterMs(response.headers?.get?.('retry-after'));
+        throw new ProviderError(`HTTP ${response.status} de Gemini API: ${errText}`, {
+          provider: this.name,
+          statusCode: response.status,
+          isRateLimit: response.status === 429,
+          retryAfterMs
+        });
+      }
+
+      const data = (await response.json()) as any;
+      const candidate = data?.candidates?.[0];
+      const parts = candidate?.content?.parts;
+      const text = Array.isArray(parts)
+        ? parts
+            .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
+            .join('')
+            .trim()
+        : '';
+
+      if (!text) {
+        const reason = candidate?.finishReason || data?.promptFeedback?.blockReason || 'empty';
+        throw new ProviderError(`Respuesta vacía/bloqueada de Gemini API (${reason})`, {
+          provider: this.name
+        });
+      }
+
+      const promptTokens = Number(data?.usageMetadata?.promptTokenCount ?? 0);
+      const candidateTokens = Number(data?.usageMetadata?.candidatesTokenCount ?? 0);
+      const thoughtTokens = Number(data?.usageMetadata?.thoughtsTokenCount ?? 0);
+      const completionTokens = candidateTokens + thoughtTokens;
+      const totalTokens = Number(data?.usageMetadata?.totalTokenCount ?? promptTokens + completionTokens);
+
+      return {
+        text,
+        usage: { promptTokens, completionTokens, totalTokens }
+      };
+    } catch (err: any) {
+      if (err instanceof ProviderError) throw err;
+      if (err?.name === 'AbortError' || err?.name === 'TimeoutError') {
+        throw new ProviderError(`Timeout agotado (${Math.round(timeoutMs / 1000)}s) consultando Gemini API`, {
+          provider: this.name,
+          isTimeout: true
+        });
+      }
+      throw new ProviderError(err?.message || String(err), { provider: this.name });
+    }
+  }
+
+  /**
+   * Generates a 768-dimension embedding vector for semantic memory retrieval and deduplication.
+   */
+  public async embedText(
+    text: string,
+    taskType: 'RETRIEVAL_DOCUMENT' | 'RETRIEVAL_QUERY' = 'RETRIEVAL_QUERY',
+    timeoutMs: number = 4000
+  ): Promise<number[]> {
+    if (!this.isConfigured) {
+      throw new ProviderError('GEMINI_API_KEY no configurada para embeddings', { provider: this.name });
+    }
+
+    const cleaned = (text || '').trim();
+    if (!cleaned) {
+      throw new ProviderError('Texto vacío para generar embedding', { provider: this.name });
+    }
+
+    const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(this.embeddingModel)}:embedContent?key=${encodeURIComponent(this.apiKey)}`;
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: `models/${this.embeddingModel}`,
+        content: { parts: [{ text: cleaned.slice(0, 2000) }] },
+        taskType,
+        outputDimensionality: 768
+      }),
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+
+    if (!response.ok) {
+      const errText = await response.text().catch(() => '');
+      throw new ProviderError(`HTTP ${response.status} en Gemini Embeddings: ${errText}`, {
+        provider: this.name,
+        statusCode: response.status,
+        isRateLimit: response.status === 429
+      });
+    }
+
+    const data = (await response.json()) as any;
+    const values = data?.embedding?.values;
+    if (!Array.isArray(values) || values.length === 0) {
+      throw new ProviderError('Gemini Embeddings devolvió un vector inválido', { provider: this.name });
+    }
+
+    return values as number[];
+  }
+}

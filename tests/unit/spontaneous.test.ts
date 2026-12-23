@@ -1,19 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert';
-import { Database, MessageRepository, MentionRepository, StatisticsRepository, BirthdayRepository } from '../../src/database/index.js';
+import {
+  Database,
+  MessageRepository,
+  MentionRepository,
+  StatisticsRepository,
+  BirthdayRepository,
+  GuardrailsRepository
+} from '../../src/database/index.js';
 import { MentionService } from '../../src/services/mention.service.js';
 import { CommandService } from '../../src/services/command.service.js';
 import { AIService } from '../../src/services/ai.service.js';
+import { GuardrailsService } from '../../src/services/guardrails.service.js';
+import { InteractionRouterService } from '../../src/services/interaction-router.service.js';
 import { EventHandler } from '../../src/bot/event-handler.js';
 import type { WAMessage, WASocket } from '@whiskeysockets/baileys';
 
-test('Spontaneous Intervention & Context Memory Unit Tests', async (t) => {
+test('Semantic Spontaneous Interaction & Real Context Window Unit Tests', async (t) => {
   const db = Database.createInMemory();
   const messageRepo = new MessageRepository(db);
   const mentionRepo = new MentionRepository(db);
   const statsRepo = new StatisticsRepository(db);
   const birthdayRepo = new BirthdayRepository(db);
+  const guardrailsRepo = new GuardrailsRepository(db);
   const mentionService = new MentionService(mentionRepo);
+
+  const groupJid = '120363@g.us';
+  const guardrailsService = new GuardrailsService(guardrailsRepo, { targetGroupJid: groupJid });
+  const daytimeMs = new Date('2026-12-22T18:00:00.000Z').getTime();
 
   const sentMessages: Array<{ jid: string; content: any; options?: any }> = [];
   const mockSocket = {
@@ -22,15 +36,24 @@ test('Spontaneous Intervention & Context Memory Unit Tests', async (t) => {
     sendPresenceUpdate: async () => {},
     sendMessage: async (jid: string, content: any, options?: any) => {
       sentMessages.push({ jid, content, options });
-      return { key: { id: 'bot-msg-' + (sentMessages.length), remoteJid: jid } };
+      return { key: { id: `bot-msg-${sentMessages.length}`, remoteJid: jid } };
     }
   } as unknown as WASocket;
 
   let lastHistoryReceived: any[] = [];
   let lastOptionsReceived: any = null;
-  let spontaneousCalls = 0;
 
   const mockAiService = {
+    generateFastJson: async () => ({
+      data: {
+        shouldReply: true,
+        intent: 'topic_hook',
+        targetUser: 'Lucas',
+        topic: 'café de especialidad',
+        confidence: 0.91
+      },
+      providerUsed: 'mock-8b'
+    }),
     generateGroupReply: async (
       _groupJid: string,
       _prompt: string,
@@ -40,11 +63,7 @@ test('Spontaneous Intervention & Context Memory Unit Tests', async (t) => {
     ) => {
       lastHistoryReceived = recentHistory;
       lastOptionsReceived = options;
-      return '¡Qué onda che! Acá la mascota respondiendo.';
-    },
-    generateSpontaneousIntervention: async (targetName: string, _context: string) => {
-      spontaneousCalls++;
-      return `¡Epa! Hablando de ${targetName}... seguro está durmiendo como un tronco este @${targetName} 😂🐶`;
+      return 'Qué buen dato che, aguante el café recién molido';
     }
   } as unknown as AIService;
 
@@ -53,7 +72,12 @@ test('Spontaneous Intervention & Context Memory Unit Tests', async (t) => {
     executeCommand: async () => ({ handled: false })
   } as unknown as CommandService;
 
-  const groupJid = '120363@g.us';
+  const interactionRouter = new InteractionRouterService(mockAiService, guardrailsService, undefined, {
+    timezone: 'America/Argentina/Cordoba',
+    quietHoursStart: 1,
+    quietHoursEnd: 8,
+    globalCooldownMs: 60_000
+  });
 
   const handler = new EventHandler({
     getSocket: () => mockSocket,
@@ -62,74 +86,52 @@ test('Spontaneous Intervention & Context Memory Unit Tests', async (t) => {
     statsRepo,
     commandService: mockCommandService,
     aiService: mockAiService,
+    guardrailsService,
     birthdayRepo,
+    interactionRouter,
     botCleanJid: '123456789@s.whatsapp.net',
+    targetGroupJid: groupJid,
+    burstDebounceMs: 40,
+    burstMaxWaitMs: 200,
     userCooldownMs: 0,
-    groupCooldownMs: 0,
-    spontaneousChance: 1.0, // 100% de probabilidad en tests
-    spontaneousCooldownMs: 60000 // 1 minuto
+    groupCooldownMs: 0
   });
 
-  await t.test('1. Normal chat with Cristian triggers spontaneous joke and tags him', async () => {
-    // Registrar primero un mensaje previo de Cristian para que tenga JID conocido
-    const msgCristian: WAMessage = {
-      key: { remoteJid: groupJid, id: 'm-cristian', fromMe: false },
-      message: { conversation: 'Hola muchachos, después paso.' },
-      messageTimestamp: 1000,
-      pushName: 'Cristian'
-    };
-    await handler.handleMessage(msgCristian);
+  await t.test('1. Passive burst evaluated semantically triggers one natural intervention', async () => {
+    const originalDateNow = Date.now;
+    Date.now = () => daytimeMs;
+    try {
+      sentMessages.length = 0;
+      await handler.handleMessage({
+        key: { remoteJid: groupJid, id: 'm-1', fromMe: false, participant: 'lucas@s.whatsapp.net' },
+        message: { conversation: 'me compré un molinillo nuevo para el café' },
+        messageTimestamp: daytimeMs,
+        pushName: 'Lucas'
+      });
 
-    // Otro usuario habla de Cristian
-    const msgChat: WAMessage = {
-      key: { remoteJid: groupJid, id: 'm-chat', fromMe: false },
-      message: { conversation: 'Che, ¿alguien sabe algo de Cristian?' },
-      messageTimestamp: 2000,
-      pushName: 'Lucas'
-    };
+      await new Promise((r) => setTimeout(r, 100));
 
-    sentMessages.length = 0;
-    await handler.handleMessage(msgChat);
-
-    assert.strictEqual(spontaneousCalls, 1);
-    assert.strictEqual(sentMessages.length, 1);
-    assert.match(sentMessages[0].content.text, /seguro está durmiendo como un tronco este @/);
-    assert.ok(sentMessages[0].content.mentions && sentMessages[0].content.mentions.length > 0);
-    assert.strictEqual(sentMessages[0].options?.quoted?.key?.id, 'm-chat');
+      assert.strictEqual(sentMessages.length, 1);
+      assert.match(sentMessages[0].content.text, /café recién molido/);
+    } finally {
+      Date.now = originalDateNow;
+    }
   });
 
-  await t.test('2. Spontaneous cooldown prevents repeated interruptions immediately', async () => {
-    const msgChat2: WAMessage = {
-      key: { remoteJid: groupJid, id: 'm-chat-2', fromMe: false },
-      message: { conversation: 'Nati también estaba conectada recién.' },
-      messageTimestamp: 2005,
-      pushName: 'Belula'
-    };
-
-    sentMessages.length = 0;
-    const previousCalls = spontaneousCalls;
-    await handler.handleMessage(msgChat2);
-
-    // Debe ser ignorado por el cooldown de 60s
-    assert.strictEqual(spontaneousCalls, previousCalls);
-    assert.strictEqual(sentMessages.length, 0);
-  });
-
-  await t.test('3. Quoting a bot joke triggers "hacerse el otro" (isReplyingToBotJoke)', async () => {
-    // El bot mandó mensaje con ID 'bot-msg-1' en el test 1
+  await t.test('2. Quoting a bot spontaneous reply sets isReplyingToBotJoke and avoids duplicating current message', async () => {
     const replyToJokeMsg: WAMessage = {
-      key: { remoteJid: groupJid, id: 'm-reply', fromMe: false },
+      key: { remoteJid: groupJid, id: 'm-reply', fromMe: false, participant: 'lucas@s.whatsapp.net' },
       message: {
         extendedTextMessage: {
-          text: 'Che bot qué decís de Cristian jajaja',
+          text: 'Qué opinás vos ahora?',
           contextInfo: {
             stanzaId: 'bot-msg-1',
             participant: '123456789@s.whatsapp.net',
-            quotedMessage: { conversation: '¡Epa! Hablando de Cristian...' }
+            quotedMessage: { conversation: 'Qué buen dato che' }
           }
         }
       },
-      messageTimestamp: 3000,
+      messageTimestamp: daytimeMs + 5000,
       pushName: 'Lucas'
     };
 
@@ -137,12 +139,11 @@ test('Spontaneous Intervention & Context Memory Unit Tests', async (t) => {
 
     assert.ok(lastOptionsReceived);
     assert.strictEqual(lastOptionsReceived.isReplyingToBotJoke, true);
-    // Verificar que también recibió historial reciente
-    assert.ok(lastHistoryReceived.length > 0);
+    assert.strictEqual(lastOptionsReceived.allowSilence, false);
+    assert.ok(lastHistoryReceived.every((h) => h.id !== 'm-reply'), 'No debe duplicar el mensaje disparador en el historial');
   });
 
-  await t.test('4. Gender preference is respected in conversational replies', async () => {
-    // Registrar a Belula con género femenino
+  await t.test('3. Gender preference is preserved in conversational replies', async () => {
     const belulaJid = 'belula@s.whatsapp.net';
     birthdayRepo.save(belulaJid, 10, 8, 'female');
 
@@ -151,12 +152,10 @@ test('Spontaneous Intervention & Context Memory Unit Tests', async (t) => {
       message: {
         extendedTextMessage: {
           text: 'Hola @123456789 cómo andás?',
-          contextInfo: {
-            mentionedJid: ['123456789@s.whatsapp.net']
-          }
+          contextInfo: { mentionedJid: ['123456789@s.whatsapp.net'] }
         }
       },
-      messageTimestamp: 4000,
+      messageTimestamp: daytimeMs + 10_000,
       pushName: 'Belula'
     };
 
@@ -167,5 +166,6 @@ test('Spontaneous Intervention & Context Memory Unit Tests', async (t) => {
     assert.strictEqual(lastOptionsReceived.userGender, 'female');
   });
 
+  handler.dispose();
   db.close();
 });

@@ -353,5 +353,22 @@ test('CommandService Unit Tests', async (t) => {
     assert.strictEqual(res.replyText, undefined);
   });
 
+  await t.test('checkAdminPermission rejects pushName spoofing ("Cristian" on @lid)', () => {
+    const cmdSec = new CommandService(
+      summaryService,
+      mentionService,
+      markerService,
+      birthdayService,
+      statisticsService,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      '9999'
+    );
+    assert.strictEqual(cmdSec.checkAdminPermission('111222333444555@lid', 'Cristian'), false);
+    assert.strictEqual(cmdSec.checkAdminPermission('5493510009999@s.whatsapp.net', 'CualquierNombre'), true);
+  });
+
   db.close();
 });

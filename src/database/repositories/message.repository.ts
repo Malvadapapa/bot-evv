@@ -143,4 +143,36 @@ export class MessageRepository {
     const row = stmt.get(userJid) as { sender_name: string } | undefined;
     return row?.sender_name || null;
   }
+
+  public getKnownParticipants(groupJid?: string): Array<{
+    senderJid: string;
+    senderName: string;
+    messageCount: number;
+  }> {
+    const sql = groupJid
+      ? `
+        SELECT sender_jid as senderJid, MAX(sender_name) as senderName, COUNT(*) as messageCount
+        FROM messages
+        WHERE group_jid = ? AND LOWER(sender_name) != 'mequetrefe' AND sender_jid != ''
+        GROUP BY sender_jid
+        ORDER BY messageCount DESC
+        LIMIT 100
+      `
+      : `
+        SELECT sender_jid as senderJid, MAX(sender_name) as senderName, COUNT(*) as messageCount
+        FROM messages
+        WHERE LOWER(sender_name) != 'mequetrefe' AND sender_jid != '' AND group_jid != 'status@broadcast'
+        GROUP BY sender_jid
+        ORDER BY messageCount DESC
+        LIMIT 100
+      `;
+    const rows = (groupJid
+      ? this.db.sqlite.prepare(sql).all(groupJid)
+      : this.db.sqlite.prepare(sql).all()) as any[];
+    return rows.map((r) => ({
+      senderJid: r.senderJid,
+      senderName: r.senderName || r.senderJid,
+      messageCount: Number(r.messageCount || 0)
+    }));
+  }
 }

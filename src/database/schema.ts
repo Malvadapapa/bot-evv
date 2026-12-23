@@ -174,4 +174,54 @@ CREATE TABLE IF NOT EXISTS scheduled_reminders (
 CREATE INDEX IF NOT EXISTS idx_reminders_status_time ON scheduled_reminders(status, target_timestamp);
 CREATE INDEX IF NOT EXISTS idx_reminders_user_active ON scheduled_reminders(created_by_jid, status);
 CREATE INDEX IF NOT EXISTS idx_reminders_group ON scheduled_reminders(group_jid, status);
+
+-- 17. Memoria Dinámica por Participante y del Grupo (RAG liviano)
+CREATE TABLE IF NOT EXISTS memory_items (
+  id TEXT PRIMARY KEY,
+  group_jid TEXT NOT NULL,
+  subject_jid TEXT,                     -- NULL para recuerdos grupales generales
+  subject_name TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('interest', 'fact', 'episode', 'running_joke')),
+  content TEXT NOT NULL,
+  tags TEXT NOT NULL DEFAULT '',
+  embedding_json TEXT,
+  local_embedding_json TEXT,
+  importance INTEGER NOT NULL DEFAULT 3 CHECK(importance BETWEEN 1 AND 5),
+  last_referenced_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_memory_group_subject ON memory_items(group_jid, subject_jid);
+CREATE INDEX IF NOT EXISTS idx_memory_group_last_ref ON memory_items(group_jid, last_referenced_at);
+
+-- 18. Índice FTS5 de Memoria con soporte de tildes en español
+CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
+  memory_id UNINDEXED,
+  group_jid UNINDEXED,
+  content,
+  tags,
+  subject_name,
+  tokenize='unicode61 remove_diacritics 2'
+);
+
+-- 19. Telemetría y observabilidad de IA (tokens, latencia, fallbacks, errores y costo estimado)
+CREATE TABLE IF NOT EXISTS ai_telemetry_logs (
+  id TEXT PRIMARY KEY,
+  timestamp INTEGER NOT NULL,
+  task TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  status TEXT NOT NULL,
+  is_fallback INTEGER NOT NULL DEFAULT 0,
+  fallback_from TEXT,
+  prompt_tokens INTEGER NOT NULL DEFAULT 0,
+  completion_tokens INTEGER NOT NULL DEFAULT 0,
+  total_tokens INTEGER NOT NULL DEFAULT 0,
+  estimated_cost_usd REAL NOT NULL DEFAULT 0,
+  latency_ms INTEGER NOT NULL DEFAULT 0,
+  group_jid TEXT,
+  error_message TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ai_telemetry_time ON ai_telemetry_logs(timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_telemetry_provider_time ON ai_telemetry_logs(provider, timestamp DESC);
 `;

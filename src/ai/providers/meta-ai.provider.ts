@@ -1,5 +1,6 @@
-import type { AIProvider, ChatMessage } from '../types.js';
+import type { AIProvider, ChatMessage, GenerateReplyOptions } from '../types.js';
 import { buildMetaAIPrompt } from '../../config/character.js';
+import { formatChatHistoryEntry } from '../../utils/chat-format.js';
 
 export class MetaAIProvider implements AIProvider {
   public readonly name = 'Meta AI (Bridge)';
@@ -17,18 +18,19 @@ export class MetaAIProvider implements AIProvider {
   public async generateReply(
     prompt: string,
     history: ChatMessage[],
-    options?: import('../types.js').GenerateReplyOptions
+    options?: GenerateReplyOptions
   ): Promise<string> {
     if (!this.bridgeUrl) {
       throw new Error('META_AI_BRIDGE_URL no configurada en variables de entorno');
     }
 
-    // Formatear historial corto como contexto si existe (últimos 6 mensajes)
+    // Formatear historial corto como contexto si existe
+    const windowSize = Math.min(options?.maxHistoryMessages ?? 12, 12);
     let historySummary: string | undefined;
     if (history.length > 0) {
       historySummary = history
-        .slice(-6)
-        .map((m) => `${m.senderName}: ${m.text}`)
+        .slice(-windowSize)
+        .map((m) => formatChatHistoryEntry(m))
         .join('\n');
     }
 
@@ -37,9 +39,11 @@ export class MetaAIProvider implements AIProvider {
       : buildMetaAIPrompt(prompt, historySummary, {
           userGender: options?.userGender,
           userName: options?.userName,
-          isFlirting: options?.isFlirting,
           isReplyingToBotJoke: options?.isReplyingToBotJoke,
-          personalityDirective: options?.personalityDirective
+          personalityDirective: options?.personalityDirective,
+          relevantMemories: options?.relevantMemories,
+          intentHint: options?.intentHint,
+          allowSilence: options?.allowSilence
         });
 
     console.log(`➡️ [MetaAIProvider] Consultando bridge Meta AI en ${this.bridgeUrl}...`);

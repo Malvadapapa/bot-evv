@@ -1,11 +1,12 @@
 import type { WASocket, WAMessage } from '@whiskeysockets/baileys';
 import {
-  getMessageText,
   getMentionedJids,
   getSenderJid,
-  getQuotedContext
+  getQuotedContext,
+  extractMediaDescriptor
 } from '../utils/message.js';
-import { MessageRepository } from '../database/repositories/message.repository.js';
+import { isSilenceToken } from '../utils/chat-format.js';
+import { MessageRepository, type StoredMessage } from '../database/repositories/message.repository.js';
 import { BirthdayRepository } from '../database/repositories/birthday.repository.js';
 import { MentionService } from '../services/mention.service.js';
 import { StatisticsRepository } from '../database/repositories/statistics.repository.js';
@@ -15,6 +16,9 @@ import { character } from '../config/character.js';
 import type { ChatMessage } from '../ai/types.js';
 import type { GuardrailsService } from '../services/guardrails.service.js';
 import type { ReminderService } from '../services/reminder.service.js';
+import type { MemoryRagService } from '../services/memory-rag.service.js';
+import type { InteractionRouterService, BurstMessageInput } from '../services/interaction-router.service.js';
+import { GroupBurstBuffer } from './burst-debouncer.js';
 
 export interface EventHandlerConfig {
   getSocket: () => WASocket | null;
@@ -26,57 +30,94 @@ export interface EventHandlerConfig {
   guardrailsService?: GuardrailsService;
   birthdayRepo?: BirthdayRepository;
   reminderService?: ReminderService;
+  memoryRagService?: MemoryRagService;
+  interactionRouter?: InteractionRouterService;
   botCleanJid?: string;
   botLid?: string;
   targetGroupJid?: string;
+  contextWindowMessages?: number;
+  burstDebounceMs?: number;
+  burstMaxWaitMs?: number;
   userCooldownMs?: number;
   groupCooldownMs?: number;
   dryRun?: boolean;
-  spontaneousChance?: number;
-  spontaneousCooldownMs?: number;
-  spontaneousMessageInterval?: number;
   userOnboardingCooldownMs?: number;
+  onHumanMessage?: (timestamp: number) => void;
+}
+
+interface PendingBurstItem extends BurstMessageInput {
+  msg: WAMessage;
+}
+
+function parseRawQuoted(raw: string | undefined): { author?: string; text?: string } {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      return {
+        author: typeof parsed.author === 'string' ? parsed.author : undefined,
+        text: typeof parsed.text === 'string' ? parsed.text : undefined
+      };
+    }
+  } catch {}
+  return {};
 }
 
 export class EventHandler {
   private processedMsgIds = new Set<string>();
   private userCooldowns = new Map<string, number>();
   private groupCooldowns = new Map<string, number>();
-  private spontaneousCooldowns = new Map<string, number>();
-  private groupMessageCounters = new Map<string, number>();
   private userOnboardingCooldowns = new Map<string, number>();
   private botJokeMsgIds = new Set<string>();
+  private burstBuffer: GroupBurstBuffer<PendingBurstItem>;
+  private readonly contextWindowMessages: number;
 
-  constructor(private config: EventHandlerConfig) {}
+  constructor(private config: EventHandlerConfig) {
+    this.contextWindowMessages = config.contextWindowMessages ?? 20;
+    this.burstBuffer = new GroupBurstBuffer<PendingBurstItem>({
+      debounceMs: config.burstDebounceMs ?? 5000,
+      maxWaitMs: config.burstMaxWaitMs ?? 15000,
+      maxItems: 12,
+      onFlush: async (groupJid, items) => {
+        await this.handleBurstFlush(groupJid, items);
+      }
+    });
+  }
+
+  public dispose(): void {
+    this.burstBuffer.dispose();
+  }
 
   public async handleMessage(msg: WAMessage): Promise<void> {
     const msgId = msg.key.id;
     const remoteJid = msg.key.remoteJid || '';
     const fromMe = msg.key.fromMe;
 
-    // 0. Regla: Ignorar estados de WhatsApp (@broadcast)
+    // 0. Ignorar estados de WhatsApp (@broadcast)
     if (!remoteJid || remoteJid === 'status@broadcast' || remoteJid.endsWith('@broadcast')) {
       return;
     }
 
-    // 1. Regla: Ignorar mensajes propios para evitar bucles infinitos
+    // 1. Ignorar mensajes propios para evitar bucles infinitos
     if (fromMe) return;
 
-    // 2. Regla: Deduplicación de eventos
+    // 2. Deduplicación de eventos
     if (!msgId || this.processedMsgIds.has(msgId)) return;
     this.addProcessedId(msgId);
 
     const isGroup = remoteJid.endsWith('@g.us');
-    const text = getMessageText(msg).trim();
+    const descriptor = extractMediaDescriptor(msg);
+    const text = descriptor.content.trim();
     const senderJid = getSenderJid(msg);
     const pushName = msg.pushName || 'Usuario';
 
     // Evitar bucle si el sender coincide con el JID o LID del bot
+    const botLidClean = this.config.botLid ? this.config.botLid.replace(/@.*$/, '') : '';
     const isBotSender =
       (this.config.botCleanJid && senderJid === this.config.botCleanJid) ||
       (this.config.botLid && senderJid === this.config.botLid) ||
-      (this.config.reminderService && this.config.reminderService.isBotJid(senderJid)) ||
-      senderJid.includes('143839226503193');
+      (botLidClean && senderJid.includes(botLidClean)) ||
+      (this.config.reminderService && this.config.reminderService.isBotJid(senderJid));
     if (isBotSender) {
       return;
     }
@@ -87,46 +128,55 @@ export class EventHandler {
       return;
     }
 
-    // 3. Regla: Gatekeeper de Grupos y Privados (DMs)
+    // 3. Gatekeeper de Grupos y Privados (DMs)
     if (!isGroup) {
-      // Mensajes privados: Solo administradores autorizados y exclusivamente para comandos
       const isAdmin = this.config.guardrailsService
         ? this.config.guardrailsService.isAdmin(senderJid)
         : false;
 
-      if (!isAdmin) {
-        // Silencio absoluto para usuarios comunes en privado
-        return;
-      }
-
-      if (!this.config.commandService.isCommand(text)) {
-        return;
-      }
+      if (!isAdmin) return;
+      if (!this.config.commandService.isCommand(text)) return;
     } else {
-      // Grupos: Si el grupo no está autorizado, ignorar completamente (no registrar, no responder)
       const isAuthorized = this.config.guardrailsService
         ? this.config.guardrailsService.isGroupAuthorized(remoteJid)
-        : (!this.config.targetGroupJid || remoteJid === this.config.targetGroupJid);
+        : !this.config.targetGroupJid || remoteJid === this.config.targetGroupJid;
 
       if (!isAuthorized) {
-        // Excepción: Si quien escribe es admin y está ejecutando /aprobar en este grupo, permitirlo
         const isAdmin = this.config.commandService.checkAdminPermission(senderJid, pushName);
         const isApproving = text.startsWith('/aprobar');
-        if (isAdmin && isApproving) {
-          // Continuar hacia el CommandService para autorizarlo directamente
-        } else {
+        if (!(isAdmin && isApproving)) {
           return;
         }
       }
     }
 
     const rawTimestamp = msg.messageTimestamp;
-    const timestamp = typeof rawTimestamp === 'number'
-      ? (rawTimestamp < 1e11 ? rawTimestamp * 1000 : rawTimestamp)
-      : Date.now();
+    const timestamp =
+      typeof rawTimestamp === 'number'
+        ? rawTimestamp < 1e11
+          ? rawTimestamp * 1000
+          : rawTimestamp
+        : Date.now();
     const mentionedJids = getMentionedJids(msg);
+    const quoted = getQuotedContext(msg);
 
-    // 4. Ingestión Pasiva: Registrar mensajes y menciones en grupos autorizados
+    // Notificar actividad humana para /status
+    this.config.onHumanMessage?.(timestamp);
+
+    // Resolver rawQuoted con autor legible si existe cita
+    let rawQuotedJson: string | undefined;
+    if (quoted) {
+      const quotedParticipant = quoted.participant || '';
+      const resolvedAuthor =
+        (quotedParticipant ? this.config.messageRepo.getUserNameByJid(quotedParticipant) : null) ||
+        (quotedParticipant ? quotedParticipant.split('@')[0] : 'alguien');
+      rawQuotedJson = JSON.stringify({
+        author: resolvedAuthor,
+        text: (quoted.text || '').replace(/\s+/g, ' ').trim().slice(0, 120)
+      });
+    }
+
+    // 4. Ingestión Pasiva: Registrar mensajes (texto + etiquetas multimedia + citas) en grupos autorizados
     if (text && isGroup) {
       this.config.messageRepo.save({
         id: msgId,
@@ -134,18 +184,21 @@ export class EventHandler {
         senderJid,
         senderName: pushName,
         content: text,
-        timestamp
+        timestamp,
+        rawQuoted: rawQuotedJson
       });
 
-      this.config.mentionService.recordMentions(
-        remoteJid,
-        msgId,
-        senderJid,
-        pushName,
-        text,
-        mentionedJids,
-        timestamp
-      );
+      if (!descriptor.isMediaOnly) {
+        this.config.mentionService.recordMentions(
+          remoteJid,
+          msgId,
+          senderJid,
+          pushName,
+          text,
+          mentionedJids,
+          timestamp
+        );
+      }
 
       this.config.statsRepo.recordMessage(remoteJid, senderJid, pushName, timestamp);
     }
@@ -153,19 +206,25 @@ export class EventHandler {
     const sock = this.config.getSocket();
     if (!sock) return;
 
-    // Resolver JID limpio del bot y su LID de WhatsApp
     const botFullId = sock.user?.id || '';
-    const botCleanJid = this.config.botCleanJid || (botFullId ? botFullId.split(':')[0] + '@s.whatsapp.net' : '');
-    const botLid = sock.user?.lid ? sock.user.lid.split(':')[0] + '@lid' : (this.config.botLid || '');
+    const botCleanJid =
+      this.config.botCleanJid || (botFullId ? botFullId.split(':')[0] + '@s.whatsapp.net' : '');
+    const botLid = sock.user?.lid ? sock.user.lid.split(':')[0] + '@lid' : this.config.botLid || '';
 
     const botPhoneNum = botCleanJid.split('@')[0];
     const botLidNum = botLid ? botLid.split('@')[0] : '';
 
-    // Verificar si el grupo autorizado necesita presentación inicial (Onboarding primer ingreso)
+    // Onboarding de primer ingreso a un grupo autorizado
     const isApproving = text.startsWith('/aprobar');
-    if (isGroup && !isApproving && this.config.guardrailsService && !this.config.guardrailsService.isIntroSent(remoteJid)) {
+    if (
+      isGroup &&
+      !isApproving &&
+      this.config.guardrailsService &&
+      !this.config.guardrailsService.isIntroSent(remoteJid)
+    ) {
       this.config.guardrailsService.markIntroSent(remoteJid);
-      const introMsg = 'Hola a todos 👋 Soy Mequetrefe, el bot asistente de este grupo. Estoy acá para dar una mano con recordatorios, menciones, resúmenes y tirar un poco de onda. Para ver qué puedo hacer, tiren /ayuda. ¡Un gusto sumarme!';
+      const introMsg =
+        'Hola a todos 👋 Soy Mequetrefe, el bot asistente de este grupo. Estoy acá para dar una mano con recordatorios, menciones, resúmenes y tirar buena onda. Para ver qué puedo hacer, tiren /ayuda. ¡Un gusto sumarme!';
       if (this.config.dryRun) {
         console.log(`🧪 [DRY_RUN Intro] en ${remoteJid}: "${introMsg}"`);
       } else {
@@ -177,8 +236,12 @@ export class EventHandler {
       }
     }
 
-    // 5. Manejo de Comandos Explícitos (/resumen, /menciones, /marcar, /registrarse, /top, /ayuda, /admin, etc.)
+    // 5. Manejo de Comandos Explícitos (/...)
     if (this.config.commandService.isCommand(text)) {
+      if (isGroup) {
+        this.burstBuffer.cancel(remoteJid);
+      }
+
       if (this.config.guardrailsService) {
         const commandName = text.trim().split(/\s+/)[0];
         const rateLimitCheck = this.config.guardrailsService.checkCommandRateLimit(
@@ -188,7 +251,9 @@ export class EventHandler {
           commandName
         );
         if (!rateLimitCheck.allowed) {
-          console.log(`🛡️ [Guardrails] Comando bloqueado por rate limit: ${senderJid} -> ${commandName} (${rateLimitCheck.reason})`);
+          console.log(
+            `🛡️ [Guardrails] Comando bloqueado por rate limit: ${senderJid} -> ${commandName} (${rateLimitCheck.reason})`
+          );
           return;
         }
       }
@@ -205,24 +270,24 @@ export class EventHandler {
 
         if (cmdResult.handled && cmdResult.replyText) {
           if (this.config.dryRun) {
-            console.log(`🧪 [DRY_RUN] Comando ejecutado para ${remoteJid}: "${cmdResult.replyText.slice(0, 80)}..."`);
+            console.log(
+              `🧪 [DRY_RUN] Comando ejecutado para ${remoteJid}: "${cmdResult.replyText.slice(0, 80)}..."`
+            );
           } else {
             const quoteOption = cmdResult.quotedMessageId
               ? { quoted: { key: { id: cmdResult.quotedMessageId, remoteJid } } as any }
               : { quoted: msg };
-
             await sock.sendMessage(remoteJid, { text: cmdResult.replyText }, quoteOption);
           }
         }
 
-        // Acciones automáticas de administración (Aprobar o Rechazar grupo)
         if (cmdResult.action === 'group_approved' && cmdResult.actionGroupJid) {
           if (this.config.guardrailsService) {
             const alreadySent = this.config.guardrailsService.isIntroSent(cmdResult.actionGroupJid);
             this.config.guardrailsService.markIntroSent(cmdResult.actionGroupJid);
-            // Solo enviar saludo si se aprobó por mensaje privado (desde fuera del grupo) y no se había enviado
             if (!alreadySent && cmdResult.actionGroupJid !== remoteJid) {
-              const introMsg = 'Hola a todos 👋 Soy Mequetrefe, el bot asistente de este grupo. Estoy acá para dar una mano con recordatorios, menciones, resúmenes y tirar un poco de onda. Para ver qué puedo hacer, tiren /ayuda. ¡Un gusto sumarme!';
+              const introMsg =
+                'Hola a todos 👋 Soy Mequetrefe, el bot asistente de este grupo. Estoy acá para dar una mano con recordatorios, menciones, resúmenes y tirar buena onda. Para ver qué puedo hacer, tiren /ayuda. ¡Un gusto sumarme!';
               await sock.sendMessage(cmdResult.actionGroupJid, { text: introMsg });
             }
           }
@@ -231,7 +296,10 @@ export class EventHandler {
             await sock.groupLeave(cmdResult.actionGroupJid);
             console.log(`👋 [Guardrails] Bot salió del grupo rechazado: ${cmdResult.actionGroupJid}`);
           } catch (e: any) {
-            console.warn(`⚠️ [Guardrails] Error al salir del grupo rechazado ${cmdResult.actionGroupJid}:`, e?.message || e);
+            console.warn(
+              `⚠️ [Guardrails] Error al salir del grupo rechazado ${cmdResult.actionGroupJid}:`,
+              e?.message || e
+            );
           }
         }
       } catch (err: any) {
@@ -242,85 +310,67 @@ export class EventHandler {
 
     // 6. Activación conversacional en grupos
     let isQuotingBot = false;
-    const quoted = getQuotedContext(msg);
-
-    // Lista de nombres dinámicos de respaldo en texto plano (@Perfil, @Mequetrefe, etc.)
     const profileName = sock.user?.name || '';
     const dynamicNames = Array.from(
       new Set([character.displayName, character.keyName, profileName, 'bot', 'vector'])
     ).filter((n) => Boolean(n && n.trim().length > 1));
-    const nameRegex = new RegExp(`@(${dynamicNames.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b`, 'i');
+    const nameRegex = new RegExp(
+      `@(${dynamicNames.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b`,
+      'i'
+    );
 
     if (isGroup) {
-      // Incrementar contador de mensajes de charla activa en el grupo
-      const currentCount = (this.groupMessageCounters.get(remoteJid) || 0) + 1;
-      this.groupMessageCounters.set(remoteJid, currentCount);
-
       const isMentioned =
-        // Detección nativa de WhatsApp por JID telefónico o LID de la cuenta
         (botPhoneNum && mentionedJids.some((j) => j.includes(botPhoneNum))) ||
         (botLidNum && mentionedJids.some((j) => j.includes(botLidNum))) ||
-        // Detección de respaldo por texto plano
         nameRegex.test(text);
 
       isQuotingBot = Boolean(
         quoted?.participant &&
-        (
-          (botPhoneNum && quoted.participant.includes(botPhoneNum)) ||
-          (botLidNum && quoted.participant.includes(botLidNum))
-        )
+          ((botPhoneNum && quoted.participant.includes(botPhoneNum)) ||
+            (botLidNum && quoted.participant.includes(botLidNum)))
       );
 
-      // Si no fue mencionado ni citado en el grupo
+      // Si NO es mención ni cita directa -> encolar en debounce de ráfagas para el router semántico
       if (!isMentioned && !isQuotingBot) {
-        // Opción 0: Evaluar si se mencionó algún apodo o palabra de activación de una chica
-        if (this.config.guardrailsService) {
-          const matchedAlias = this.findMatchingAlias(text);
-          if (matchedAlias && matchedAlias.userJid !== senderJid) {
-            // Verificar cooldown de 3 horas para halagarla espontáneamente
-            if (this.config.guardrailsService.canFlirtSpontaneously(matchedAlias.userJid)) {
-              if (Math.random() < 0.27) {
-                await this.handleAliasChimeIn(msg, remoteJid, text, matchedAlias, sock);
-                return;
-              }
-            }
-          }
+        if (this.config.interactionRouter && text) {
+          this.burstBuffer.push(remoteJid, {
+            id: msgId,
+            senderJid,
+            senderName: pushName,
+            content: text,
+            timestamp,
+            msg
+          });
         }
-
-        // Opción A: Evaluar posible intervención espontánea sobre miembros clave
-        const targetMember = this.detectTargetMember(text);
-        if (targetMember && this.shouldTriggerSpontaneous(remoteJid)) {
-          await this.handleSpontaneousIntervention(msg, remoteJid, text, targetMember, sock);
-          return;
-        }
-
-        // Opción B: Acotación espontánea por acumulación de mensajes conversacionales
-        const interval = this.config.spontaneousMessageInterval ?? 30;
-        if (currentCount >= interval && this.shouldTriggerSpontaneous(remoteJid)) {
-          this.groupMessageCounters.set(remoteJid, 0);
-          await this.handleConversationalChimeIn(msg, remoteJid, sock);
-          return;
-        }
-
         return;
       }
+
+      // Mención o cita directa: cancelar cualquier evaluación espontánea pendiente en este grupo
+      this.burstBuffer.cancel(remoteJid);
     }
 
-    // 7. Batería Social (15 preguntas/interacciones por hora por usuario con degradación progresiva)
+    // 7. Batería Social (15 preguntas/interacciones por hora por usuario en menciones directas)
     let socialBatteryDirective: string | undefined;
     if (this.config.guardrailsService) {
       const battery = this.config.guardrailsService.checkSocialBattery(senderJid, pushName);
       if (!battery.allowed) {
-        console.log(`🔋 [Batería Social] Silencio absoluto para ${pushName} (${senderJid}) - Límite de 15 superado.`);
+        console.log(
+          `🔋 [Batería Social] Silencio absoluto para ${pushName} (${senderJid}) - Límite de 15 superado.`
+        );
         return;
       }
 
       if (battery.level === 'exhausted' && battery.finalMessage) {
-        console.log(`🔋 [Batería Social] Nivel 15 para ${pushName} (${senderJid}). Enviando mensaje de cierre.`);
+        console.log(`🔋 [Batería Social] Nivel 15 para ${pushName} (${senderJid}). Enviando cierre.`);
         if (this.config.dryRun) {
           console.log(`🧪 [DRY_RUN Batería Social] ${battery.finalMessage}`);
         } else {
-          const sent = await sock.sendMessage(remoteJid, { text: battery.finalMessage }, { quoted: msg });
+          const sent = await sock.sendMessage(
+            remoteJid,
+            { text: battery.finalMessage },
+            { quoted: msg }
+          );
           const botMsgId = sent?.key?.id || `bot-${Date.now()}`;
           this.addProcessedId(botMsgId);
           this.config.messageRepo.save({
@@ -338,9 +388,8 @@ export class EventHandler {
       socialBatteryDirective = battery.personalityDirective;
     }
 
-    // 8. Verificación de Cooldowns para interacción conversacional directa
+    // 8. Cooldown anti-flood por usuario
     const now = Date.now();
-    // Anti-flood por usuario (1.2s para evitar duplicados rápidos sin bloquear conversación)
     const userCooldown = this.config.userCooldownMs ?? 1200;
     const lastUserTime = this.userCooldowns.get(senderJid) || 0;
     if (now - lastUserTime < userCooldown) {
@@ -351,7 +400,7 @@ export class EventHandler {
     this.userCooldowns.set(senderJid, now);
     this.groupCooldowns.set(remoteJid, now);
 
-    // 8.5. Intercepción de recordatorios en lenguaje natural (ej: "Mequetrefe avisá a las 18:00 que compren hielo")
+    // 8.5. Intercepción de recordatorios en lenguaje natural
     if (this.config.reminderService) {
       const candidateReminderText = text.replace(/^@\S+\s+/i, '').trim();
       const reminderParsed = this.config.reminderService.parseReminderRequest(
@@ -362,8 +411,15 @@ export class EventHandler {
       );
 
       if (reminderParsed.isReminder) {
-        if (reminderParsed.error || !reminderParsed.targetTimestamp || !reminderParsed.timeLabel || !reminderParsed.message) {
-          const errReply = reminderParsed.error || '⚠️ No pude entender el horario del aviso. Probá con: "a las 18:00", "en 30m" o "mañana a las 9am".';
+        if (
+          reminderParsed.error ||
+          !reminderParsed.targetTimestamp ||
+          !reminderParsed.timeLabel ||
+          !reminderParsed.message
+        ) {
+          const errReply =
+            reminderParsed.error ||
+            '⚠️ No pude entender el horario del aviso. Probá con: "a las 18:00", "en 30m" o "mañana a las 9am".';
           if (this.config.dryRun) {
             console.log(`🧪 [DRY_RUN Recordatorio] Error: ${errReply}`);
           } else {
@@ -420,7 +476,7 @@ export class EventHandler {
       }
     }
 
-    // 9. Generar respuesta conversacional vía IA con contexto real y género
+    // 9. Respuesta conversacional directa vía IA (ventana real + RAG, sin [SILENCIO])
     try {
       console.log(`🎯 [Interacción] ${pushName} habló con el bot en ${remoteJid}: "${text}"`);
 
@@ -430,68 +486,63 @@ export class EventHandler {
 
       await sock.sendPresenceUpdate('composing', remoteJid);
 
-      // Limpiar texto de menciones directas
       let cleanPrompt = text;
       if (botPhoneNum) cleanPrompt = cleanPrompt.replace(new RegExp(`@${botPhoneNum}`, 'gi'), '');
       if (botLidNum) cleanPrompt = cleanPrompt.replace(new RegExp(`@${botLidNum}`, 'gi'), '');
       cleanPrompt = cleanPrompt.replace(nameRegex, '').trim();
 
-      // Obtener contexto de mensajes recientes del grupo (últimos 6)
-      const recentStored = this.config.messageRepo.getRecentMessages(remoteJid, 6);
-      const recentHistory: ChatMessage[] = recentStored.map((m) => {
-        const isBotSender =
-          (botPhoneNum && m.senderJid.includes(botPhoneNum)) ||
-          (botLidNum && m.senderJid.includes(botLidNum));
-        return {
-          role: isBotSender ? 'assistant' : 'user',
-          senderName: m.senderName,
-          text: m.content,
-          timestamp: m.timestamp
-        };
-      });
+      const recentStored = this.loadHistoryExcluding(remoteJid, msgId);
+      const recentHistory = this.toChatMessages(recentStored, botPhoneNum, botLidNum);
 
-      // Detectar preferencia de género/pronombre si existe
+      // RAG híbrido (FTS5 + embeddings)
+      let ragBullets: string[] = [];
+      let ragMemoryIds: string[] = [];
+      if (this.config.memoryRagService) {
+        const ragRes = await this.config.memoryRagService.retrieveRelevantMemories({
+          groupJid: remoteJid,
+          recentMessages: [
+            ...recentStored,
+            { senderJid, senderName: pushName, content: cleanPrompt || text }
+          ],
+          activeParticipantJids: [senderJid],
+          activeParticipantNames: [pushName],
+          now
+        });
+        ragBullets = ragRes.bullets;
+        ragMemoryIds = ragRes.memoryIds;
+      }
+
       const userProfile = this.config.birthdayRepo?.get(senderJid);
       const userGender = userProfile?.gender || null;
-
-      // Detectar si el usuario está respondiendo a una broma que hizo el bot
       const isReplyingToBotJoke = Boolean(quoted?.stanzaId && this.botJokeMsgIds.has(quoted.stanzaId));
-
-      // Piropos cordobeses/amables para mujeres: probabilidad base reducida al 35% si no fue halagada en las últimas 3 horas
-      let isFlirting = false;
-      if (userGender === 'female') {
-        const canFlirt = this.config.guardrailsService
-          ? this.config.guardrailsService.canFlirtSpontaneously(senderJid)
-          : true;
-
-        if (canFlirt && Math.random() < 0.35) {
-          isFlirting = true;
-          this.config.guardrailsService?.recordSpontaneousFlirt(senderJid);
-        }
-      }
 
       let aiReply = await this.config.aiService.generateGroupReply(
         remoteJid,
-        cleanPrompt,
+        cleanPrompt || text,
         pushName,
         recentHistory,
         {
           userGender,
           userName: pushName,
-          isFlirting,
           isReplyingToBotJoke,
-          personalityDirective: socialBatteryDirective
+          personalityDirective: socialBatteryDirective,
+          relevantMemories: ragBullets,
+          allowSilence: false,
+          maxHistoryMessages: this.contextWindowMessages
         }
       );
 
-      // Onboarding proactivo: si no tiene registrado cumpleaños o género
+      // Onboarding proactivo (cada 24h, exclusivamente en menciones directas)
       const hasBirthday = Boolean(userProfile && userProfile.day > 0 && userProfile.month > 0);
-      const hasGender = Boolean(userProfile && (userProfile.gender === 'male' || userProfile.gender === 'female'));
+      const hasGender = Boolean(
+        userProfile && (userProfile.gender === 'male' || userProfile.gender === 'female')
+      );
       const isProfileIncomplete = !hasBirthday || !hasGender;
 
       if (isProfileIncomplete && this.config.birthdayRepo) {
         const memLast = this.userOnboardingCooldowns.get(senderJid) || 0;
-        const dbLastStr = this.config.guardrailsService?.getConfig(`onboard_prompt:${senderJid}`, '0') || '0';
+        const dbLastStr =
+          this.config.guardrailsService?.getConfig(`onboard_prompt:${senderJid}`, '0') || '0';
         const dbLast = parseInt(dbLastStr, 10) || 0;
         const lastOnboardingPrompt = Math.max(memLast, dbLast);
         const onboardingCooldown = this.config.userOnboardingCooldownMs ?? 24 * 60 * 60 * 1000;
@@ -502,9 +553,11 @@ export class EventHandler {
           const isNeverRegistered = !userProfile;
 
           if (isNeverRegistered) {
-            aiReply += '\n\n¡Che, no te tengo en mi lista! Si querés que te salude para tu cumple y sepa cómo tratarte, tirame un `/registrarse DD/MM el` (o `ella`) 😉🎂';
+            aiReply +=
+              '\n\n¡Che, no te tengo en mi lista! Si querés que te salude para tu cumple y sepa cómo tratarte, tirame un `/registrarse DD/MM el` (o `ella`) 😉🎂';
           } else {
-            aiReply += '\n\n¡Che, sabés qué? Se me traspapelaron algunos de tus datos... ¿cuándo cumplís y preferís que te trate de él o ella? Tirame un `/registrarse DD/MM el` (o `ella`) así te anoto bien! 😉🎂';
+            aiReply +=
+              '\n\n¡Che, sabés qué? Se me traspapelaron algunos de tus datos... ¿cuándo cumplís y preferís que te trate de él o ella? Tirame un `/registrarse DD/MM el` (o `ella`) así te anoto bien! 😉🎂';
           }
         }
       }
@@ -516,11 +569,7 @@ export class EventHandler {
       if (this.config.dryRun) {
         console.log(`🧪 [DRY_RUN] Respuesta IA para ${remoteJid}: "${aiReply.slice(0, 80)}..."`);
       } else {
-        const sent = await sock.sendMessage(
-          remoteJid,
-          { text: aiReply },
-          { quoted: msg }
-        );
+        const sent = await sock.sendMessage(remoteJid, { text: aiReply }, { quoted: msg });
         const botMsgId = sent?.key?.id || `bot-${Date.now()}`;
         this.addProcessedId(botMsgId);
         this.config.messageRepo.save({
@@ -532,95 +581,112 @@ export class EventHandler {
           timestamp: Date.now()
         });
       }
+
+      if (ragMemoryIds.length > 0 && this.config.memoryRagService) {
+        this.config.memoryRagService.markUsed(ragMemoryIds, Date.now());
+      }
     } catch (err: any) {
       console.error(`❌ Error generando respuesta IA para ${remoteJid}:`, err?.message || err);
     }
   }
 
-  private detectTargetMember(text: string): string | null {
-    const targets = character.targetMembers || ['nati', 'belula', 'marian', 'cristian'];
-    const lowerText = text.toLowerCase();
-    for (const t of targets) {
-      const regex = new RegExp(`\\b${t}\\b`, 'i');
-      if (regex.test(lowerText)) {
-        return t.charAt(0).toUpperCase() + t.slice(1);
-      }
+  /**
+   * Evaluates a debounced burst of passive group messages via the semantic router.
+   */
+  private async handleBurstFlush(groupJid: string, items: PendingBurstItem[]): Promise<void> {
+    if (!this.config.interactionRouter || items.length === 0) return;
+
+    const sock = this.config.getSocket();
+    if (!sock) return;
+
+    const now = Date.now();
+    const lastItem = items[items.length - 1];
+    const botFullId = sock.user?.id || '';
+    const botCleanJid =
+      this.config.botCleanJid || (botFullId ? botFullId.split(':')[0] + '@s.whatsapp.net' : '');
+    const botLid = sock.user?.lid ? sock.user.lid.split(':')[0] + '@lid' : this.config.botLid || '';
+    const botPhoneNum = botCleanJid.split('@')[0];
+    const botLidNum = botLid ? botLid.split('@')[0] : '';
+
+    const burstIds = new Set(items.map((i) => i.id));
+    const recentStoredAll = this.config.messageRepo.getRecentMessages(
+      groupJid,
+      this.contextWindowMessages + items.length
+    );
+    const priorHistory = recentStoredAll
+      .filter((m) => !burstIds.has(m.id))
+      .slice(-this.contextWindowMessages);
+
+    const decision = await this.config.interactionRouter.evaluateBurst({
+      groupJid,
+      burstMessages: items,
+      recentContext: priorHistory.slice(-8).map((m) => `${m.senderName}: ${m.content}`),
+      now
+    });
+
+    if (!decision.shouldReply || decision.intent === 'none') {
+      return;
     }
-    return null;
-  }
 
-  private shouldTriggerSpontaneous(groupJid: string): boolean {
-    const now = Date.now();
-    const cooldown = this.config.spontaneousCooldownMs ?? 50 * 60 * 1000;
-    const lastTime = this.spontaneousCooldowns.get(groupJid) || 0;
-    if (now - lastTime < cooldown) return false;
-
-    const chance = this.config.spontaneousChance ?? 0.15;
-    return Math.random() < chance;
-  }
-
-  private async handleSpontaneousIntervention(
-    msg: WAMessage,
-    remoteJid: string,
-    text: string,
-    targetMember: string,
-    sock: WASocket
-  ): Promise<void> {
-    const now = Date.now();
-    this.spontaneousCooldowns.set(remoteJid, now);
+    const intentDescriptions: Record<string, string> = {
+      greeting: 'Saludo general cálido y breve al grupo (primer saludo del día).',
+      congrats: `Alguien compartió algo lindo o una buena noticia${decision.targetUser ? ` (${decision.targetUser})` : ''}${decision.topic ? ` sobre ${decision.topic}` : ''}. Alegrate genuinamente con buena onda.`,
+      support: `Alguien contó que está triste, nervioso, cansado o tuvo un mal día${decision.targetUser ? ` (${decision.targetUser})` : ''}. Dejá la joda y bancalo cortito y sincero (sin consejos médicos ni autoayuda).`,
+      topic_hook: `El grupo está charlando sobre ${decision.topic || 'un tema interesante'}. Sumá un aporte breve, curiosidad, recomendación o referencia natural si encaja.`,
+      banter: `Pie claro de humor blanco${decision.topic ? ` sobre ${decision.topic}` : ''}. Tirale un remate corto y simpático, cero agresividad.`
+    };
 
     try {
-      const recent = this.config.messageRepo.getRecentMessages(remoteJid, 4);
-      const contextText = recent.map((r) => `${r.senderName}: ${r.content}`).join('\n');
-
-      const targetJid = this.config.messageRepo.findUserJidByName(remoteJid, targetMember);
-      const targetLower = targetMember.toLowerCase();
-      let isTargetFemale = targetLower === 'nati' || targetLower === 'belula';
-      if (targetJid && this.config.birthdayRepo) {
-        const profile = this.config.birthdayRepo.get(targetJid);
-        if (profile?.gender === 'female') {
-          isTargetFemale = true;
-        }
-      }
-
-      let canFlirtTarget = isTargetFemale;
-      if (isTargetFemale && targetJid && this.config.guardrailsService) {
-        canFlirtTarget = this.config.guardrailsService.canFlirtSpontaneously(targetJid);
-      }
-
-      if (canFlirtTarget && targetJid && this.config.guardrailsService) {
-        this.config.guardrailsService.recordSpontaneousFlirt(targetJid);
-      }
-
-      const joke = await this.config.aiService.generateSpontaneousIntervention(
-        targetMember,
-        contextText,
-        canFlirtTarget
+      const historyForGen = this.toChatMessages(
+        recentStoredAll.filter((m) => m.id !== lastItem.id).slice(-this.contextWindowMessages),
+        botPhoneNum,
+        botLidNum
       );
 
-      // Resolver JID del miembro para etiquetarlo en WhatsApp si está registrado
-      let mentions: string[] = [];
-      let finalJoke = joke;
+      let ragBullets: string[] = [];
+      let ragMemoryIds: string[] = [];
+      if (this.config.memoryRagService) {
+        const ragRes = await this.config.memoryRagService.retrieveRelevantMemories({
+          groupJid,
+          recentMessages: recentStoredAll.slice(-8),
+          activeParticipantJids: items.map((i) => i.senderJid),
+          activeParticipantNames: items.map((i) => i.senderName),
+          now
+        });
+        ragBullets = ragRes.bullets;
+        ragMemoryIds = ragRes.memoryIds;
+      }
 
-      if (targetJid) {
-        mentions = [targetJid];
-        const userPhone = targetJid.replace(/@.*$/, '');
-        const targetRegex = new RegExp(`@?${targetMember}`, 'gi');
-        if (targetRegex.test(finalJoke)) {
-          finalJoke = finalJoke.replace(targetRegex, `@${userPhone}`);
-        } else {
-          finalJoke = `@${userPhone} ${finalJoke}`;
+      const lastUserGender = this.config.birthdayRepo?.get(lastItem.senderJid)?.gender || null;
+
+      const aiReply = await this.config.aiService.generateGroupReply(
+        groupJid,
+        lastItem.content,
+        lastItem.senderName,
+        historyForGen,
+        {
+          userGender: lastUserGender,
+          userName: decision.targetUser || lastItem.senderName,
+          intentHint: intentDescriptions[decision.intent] || intentDescriptions.topic_hook,
+          relevantMemories: ragBullets,
+          allowSilence: true,
+          maxHistoryMessages: this.contextWindowMessages
         }
+      );
+
+      // Si el modelo decide [SILENCIO], abortar sin enviar ni quemar cooldown del RAG
+      if (isSilenceToken(aiReply)) {
+        console.log(`🤫 [Router] Modelo eligió [SILENCIO] para ${groupJid} (intent: ${decision.intent}).`);
+        this.config.guardrailsService?.recordSpontaneousSoftBackoff(groupJid, now);
+        return;
       }
 
       if (this.config.dryRun) {
-        console.log(`🧪 [DRY_RUN Espontáneo] Broma sobre ${targetMember} en ${remoteJid}: "${finalJoke}"`);
-      } else {
-        const sent = await sock.sendMessage(
-          remoteJid,
-          { text: finalJoke, mentions },
-          { quoted: msg }
+        console.log(
+          `🧪 [DRY_RUN Espontáneo:${decision.intent}] en ${groupJid}: "${aiReply.slice(0, 100)}"`
         );
+      } else {
+        const sent = await sock.sendMessage(groupJid, { text: aiReply }, { quoted: lastItem.msg });
         const botMsgId = sent?.key?.id || `bot-${Date.now()}`;
         this.addProcessedId(botMsgId);
         if (sent?.key?.id) {
@@ -630,125 +696,53 @@ export class EventHandler {
             if (first) this.botJokeMsgIds.delete(first);
           }
         }
-        const botJid = this.config.botCleanJid || (sock.user?.id ? sock.user.id.split(':')[0] + '@s.whatsapp.net' : 'bot@s.whatsapp.net');
         this.config.messageRepo.save({
           id: botMsgId,
-          groupJid: remoteJid,
-          senderJid: botJid,
+          groupJid,
+          senderJid: botCleanJid || 'bot@s.whatsapp.net',
           senderName: character.displayName,
-          content: finalJoke,
+          content: aiReply,
           timestamp: Date.now()
         });
       }
-    } catch (err: any) {
-      console.error(`❌ Error en intervención espontánea en ${remoteJid}:`, err?.message || err);
-    }
-  }
 
-  private findMatchingAlias(text: string): { userPhone: string; userJid: string; alias: string } | null {
-    if (!this.config.guardrailsService) return null;
-    const allAliases = this.config.guardrailsService.getAllAliases();
-    if (allAliases.length === 0) return null;
-
-    const lower = text.toLowerCase();
-    for (const item of allAliases) {
-      const regex = new RegExp(`\\b${item.alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
-      if (regex.test(lower)) {
-        return item;
-      }
-    }
-    return null;
-  }
-
-  private async handleAliasChimeIn(
-    msg: WAMessage,
-    remoteJid: string,
-    _text: string,
-    aliasData: { userPhone: string; userJid: string; alias: string },
-    sock: WASocket
-  ): Promise<void> {
-    this.config.guardrailsService?.recordSpontaneousFlirt(aliasData.userJid);
-
-    const compliments = [
-      `¡Epa, escuché "${aliasData.alias}"? Acá la invocaron a la reina del grupo @${aliasData.userPhone}, reportate mi amor que te andan buscando 😉👑`,
-      `Ojo che, hablaron de "${aliasData.alias}" y vine al toque. Un poco de respeto para la que manda acá @${aliasData.userPhone} ✨🐶`,
-      `¡Pero mirá quién apareció en la charla! Nombraron a "${aliasData.alias}" y acá estoy firme a la orden @${aliasData.userPhone} 😉💖`,
-      `Pará la moto, si hablan de "${aliasData.alias}" avisen que me peino che. Toda la facha @${aliasData.userPhone} 🐶✨`,
-      `Che @${aliasData.userPhone}, te andan nombrando como "${aliasData.alias}"... y la verdad que te queda pintado, diosa 😉✨`
-    ];
-
-    const chosen = compliments[Math.floor(Math.random() * compliments.length)];
-    const mentions = [aliasData.userJid];
-
-    if (this.config.dryRun) {
-      console.log(`🧪 [DRY_RUN Apodo Entromisión] en ${remoteJid}: "${chosen}"`);
-    } else {
-      const sent = await sock.sendMessage(
-        remoteJid,
-        { text: chosen, mentions },
-        { quoted: msg }
-      );
-      const botMsgId = sent?.key?.id || `bot-${Date.now()}`;
-      this.addProcessedId(botMsgId);
-      const botJid = this.config.botCleanJid || (sock.user?.id ? sock.user.id.split(':')[0] + '@s.whatsapp.net' : 'bot@s.whatsapp.net');
-      this.config.messageRepo.save({
-        id: botMsgId,
-        groupJid: remoteJid,
-        senderJid: botJid,
-        senderName: character.displayName,
-        content: chosen,
-        timestamp: Date.now()
-      });
-    }
-  }
-
-  private async handleConversationalChimeIn(
-    msg: WAMessage,
-    remoteJid: string,
-    sock: WASocket
-  ): Promise<void> {
-    const now = Date.now();
-    this.spontaneousCooldowns.set(remoteJid, now);
-
-    try {
-      // Tomar los últimos 6 a 8 mensajes de la conversación
-      const recent = this.config.messageRepo.getRecentMessages(remoteJid, 7);
-      if (!recent || recent.length < 3) return;
-
-      const conversationText = recent.map((r) => `${r.senderName}: ${r.content}`).join('\n');
-      const chimeIn = await this.config.aiService.generateSpontaneousChimeIn(conversationText);
-      if (!chimeIn) return;
-
-      if (this.config.dryRun) {
-        console.log(`🧪 [DRY_RUN Acotación] en ${remoteJid}: "${chimeIn}"`);
-      } else {
-        const sent = await sock.sendMessage(
-          remoteJid,
-          { text: chimeIn },
-          { quoted: msg }
-        );
-        const botMsgId = sent?.key?.id || `bot-${Date.now()}`;
-        this.addProcessedId(botMsgId);
-        if (sent?.key?.id) {
-          this.botJokeMsgIds.add(sent.key.id);
-          if (this.botJokeMsgIds.size > 200) {
-            const first = this.botJokeMsgIds.values().next().value;
-            if (first) this.botJokeMsgIds.delete(first);
-          }
-        }
-        const botJid = this.config.botCleanJid || (sock.user?.id ? sock.user.id.split(':')[0] + '@s.whatsapp.net' : 'bot@s.whatsapp.net');
-        this.config.messageRepo.save({
-          id: botMsgId,
-          groupJid: remoteJid,
-          senderJid: botJid,
-          senderName: character.displayName,
-          content: chimeIn,
-          timestamp: Date.now()
-        });
+      this.config.guardrailsService?.recordSpontaneousIntent(groupJid, decision.intent, now);
+      if (ragMemoryIds.length > 0 && this.config.memoryRagService) {
+        this.config.memoryRagService.markUsed(ragMemoryIds, Date.now());
       }
     } catch (err: any) {
-      console.error(`❌ Error en acotación espontánea en ${remoteJid}:`, err?.message || err);
+      console.error(`❌ Error generando intervención espontánea en ${groupJid}:`, err?.message || err);
     }
+  }
+
+  private loadHistoryExcluding(groupJid: string, excludeMsgId: string): StoredMessage[] {
+    const raw = this.config.messageRepo.getRecentMessages(
+      groupJid,
+      this.contextWindowMessages + 1
+    );
+    return raw.filter((m) => m.id !== excludeMsgId).slice(-this.contextWindowMessages);
+  }
+
+  private toChatMessages(
+    stored: StoredMessage[],
+    botPhoneNum: string,
+    botLidNum: string
+  ): ChatMessage[] {
+    return stored.map((m) => {
+      const isBot =
+        (Boolean(botPhoneNum) && m.senderJid.includes(botPhoneNum)) ||
+        (Boolean(botLidNum) && m.senderJid.includes(botLidNum));
+      const quoted = parseRawQuoted(m.rawQuoted);
+      return {
+        id: m.id,
+        role: isBot ? 'assistant' : 'user',
+        senderName: m.senderName,
+        text: m.content,
+        timestamp: m.timestamp,
+        quotedAuthor: quoted.author,
+        quotedText: quoted.text
+      };
+    });
   }
 
   private addProcessedId(id: string) {

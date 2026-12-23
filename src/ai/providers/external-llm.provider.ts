@@ -1,5 +1,7 @@
-import type { AIProvider, ChatMessage } from '../types.js';
+import type { AIProvider, ChatMessage, GenerateReplyOptions, ProviderReplyWithMeta } from '../types.js';
+import { ProviderError, parseRetryAfterMs } from '../types.js';
 import { buildSystemPrompt } from '../../config/character.js';
+import { formatChatHistoryEntry } from '../../utils/chat-format.js';
 
 export type ExternalProviderType = 'groq' | 'together' | 'openrouter';
 
@@ -19,37 +21,67 @@ export class ExternalLLMProvider implements AIProvider {
   public readonly name: string;
   private endpoint: string;
   private model: string;
+  private defaultHistoryWindow: number;
 
   constructor(
     private providerType: ExternalProviderType,
     private apiKey: string,
-    modelName?: string
+    modelName?: string,
+    defaultHistoryWindow: number = 20
   ) {
     this.name = `External LLM (${providerType.toUpperCase()})`;
     this.endpoint = ENDPOINTS[providerType] || ENDPOINTS.groq;
     this.model = modelName || DEFAULT_MODELS[providerType] || DEFAULT_MODELS.groq;
+    this.defaultHistoryWindow = defaultHistoryWindow;
   }
 
   public get isConfigured(): boolean {
     return Boolean(this.apiKey && this.apiKey.trim().length > 0);
   }
 
+  public get defaultModel(): string {
+    return this.model;
+  }
+
+  public setDefaultModel(modelName: string): void {
+    const trimmed = (modelName || '').trim();
+    if (trimmed) {
+      this.model = trimmed;
+    }
+  }
+
   public async generateReply(
     prompt: string,
     history: ChatMessage[],
-    options?: import('../types.js').GenerateReplyOptions
+    options?: GenerateReplyOptions
   ): Promise<string> {
+    const res = await this.generateReplyWithMeta(prompt, history, options);
+    return res.text;
+  }
+
+  public async generateReplyWithMeta(
+    prompt: string,
+    history: ChatMessage[],
+    options?: GenerateReplyOptions
+  ): Promise<ProviderReplyWithMeta> {
     if (!this.apiKey) {
-      throw new Error(`API key no configurada para el proveedor ${this.providerType} (AI_API_KEY vacía en .env)`);
+      throw new ProviderError(
+        `API key no configurada para el proveedor ${this.providerType} (AI_API_KEY vacía en .env)`,
+        { provider: this.name }
+      );
     }
 
-    const systemContent = options?.systemPrompt || buildSystemPrompt({
-      userGender: options?.userGender,
-      userName: options?.userName,
-      isFlirting: options?.isFlirting,
-      isReplyingToBotJoke: options?.isReplyingToBotJoke,
-      personalityDirective: options?.personalityDirective
-    });
+    const systemContent =
+      options?.systemPrompt ||
+      buildSystemPrompt({
+        userGender: options?.userGender,
+        userName: options?.userName,
+        isReplyingToBotJoke: options?.isReplyingToBotJoke,
+        personalityDirective: options?.personalityDirective,
+        relevantMemories: options?.relevantMemories,
+        intentHint: options?.intentHint,
+        allowSilence: options?.allowSilence
+      });
 
     const messages: Array<{ role: string; content: string }> = [
       {
@@ -58,61 +90,95 @@ export class ExternalLLMProvider implements AIProvider {
       }
     ];
 
-    // Añadir historial reciente (últimos 6 mensajes)
-    for (const msg of history.slice(-6)) {
+    const windowSize = options?.maxHistoryMessages ?? this.defaultHistoryWindow;
+    for (const msg of history.slice(-windowSize)) {
       messages.push({
         role: msg.role === 'assistant' ? 'assistant' : 'user',
-        content: `${msg.senderName}: ${msg.text}`
+        content: formatChatHistoryEntry(msg)
       });
     }
 
-    // Añadir el mensaje actual
     messages.push({
       role: 'user',
       content: prompt
     });
 
+    const modelToUse = options?.modelOverride || this.model;
+    const timeoutMs = options?.timeoutMs ?? 25000;
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 25000);
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+
+    const requestBody: Record<string, unknown> = {
+      model: modelToUse,
+      messages,
+      temperature: options?.temperature ?? 0.7,
+      max_tokens: options?.maxTokens || 600
+    };
+
+    if (options?.responseFormat === 'json') {
+      requestBody.response_format = { type: 'json_object' };
+    }
 
     try {
-      console.log(`🌐 [ExternalLLMProvider] Consultando ${this.name} con modelo ${this.model}...`);
+      console.log(`🌐 [ExternalLLMProvider] Consultando ${this.name} con modelo ${modelToUse}...`);
       const response = await fetch(this.endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${this.apiKey}`
         },
-        body: JSON.stringify({
-          model: this.model,
-          messages,
-          temperature: 0.7,
-          max_tokens: options?.maxTokens || 600
-        }),
+        body: JSON.stringify(requestBody),
         signal: controller.signal
       });
 
       clearTimeout(timeout);
 
       if (!response.ok) {
-        const errText = await response.text();
-        throw new Error(`HTTP ${response.status} de ${this.name}: ${errText}`);
+        const errText = await response.text().catch(() => '');
+        const lowerErr = errText.toLowerCase();
+        const isPayloadTooLarge =
+          response.status === 413 ||
+          ((response.status === 400 || response.status === 429) &&
+            (lowerErr.includes('request too large') ||
+              lowerErr.includes('tokens per minute') ||
+              lowerErr.includes('context_length_exceeded')));
+        const retryAfterMs = parseRetryAfterMs(response.headers?.get?.('retry-after'));
+        throw new ProviderError(`HTTP ${response.status} de ${this.name}: ${errText}`, {
+          provider: this.name,
+          statusCode: response.status,
+          isRateLimit: response.status === 429 && !isPayloadTooLarge,
+          isPayloadTooLarge,
+          retryAfterMs
+        });
       }
 
       const data = (await response.json()) as any;
       const content = data.choices?.[0]?.message?.content?.trim();
 
       if (!content) {
-        throw new Error(`Respuesta vacía recibida de ${this.name}`);
+        throw new ProviderError(`Respuesta vacía recibida de ${this.name}`, {
+          provider: this.name
+        });
       }
 
-      return content;
+      const promptTokens = Number(data?.usage?.prompt_tokens ?? 0);
+      const completionTokens = Number(data?.usage?.completion_tokens ?? 0);
+      const totalTokens = Number(data?.usage?.total_tokens ?? promptTokens + completionTokens);
+
+      return {
+        text: content,
+        usage: { promptTokens, completionTokens, totalTokens }
+      };
     } catch (err: any) {
       clearTimeout(timeout);
-      if (err.name === 'AbortError') {
-        throw new Error(`Timeout agotado (25s) consultando ${this.name}`);
+      if (err instanceof ProviderError) throw err;
+      if (err?.name === 'AbortError' || err?.name === 'TimeoutError') {
+        throw new ProviderError(`Timeout agotado (${Math.round(timeoutMs / 1000)}s) consultando ${this.name}`, {
+          provider: this.name,
+          isTimeout: true
+        });
       }
-      throw err;
+      throw new ProviderError(err?.message || String(err), { provider: this.name });
     }
   }
 }

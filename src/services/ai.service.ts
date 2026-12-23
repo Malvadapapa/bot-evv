@@ -1,99 +1,730 @@
 import { MetaAIProvider } from '../ai/providers/meta-ai.provider.js';
 import { ExternalLLMProvider } from '../ai/providers/external-llm.provider.js';
-import type { ChatMessage } from '../ai/types.js';
+import { GeminiProvider } from '../ai/providers/gemini.provider.js';
+import { LocalEmbeddingProvider } from '../ai/providers/local-embedding.provider.js';
+import {
+  ProviderError,
+  type ChatMessage,
+  type GenerateReplyOptions,
+  type ProviderReplyWithMeta
+} from '../ai/types.js';
 import type { StoredMessage } from '../database/repositories/message.repository.js';
-import { character, formatWhatsAppText } from '../config/character.js';
+import type {
+  AITelemetryRepository,
+  AITaskType,
+  AIEventStatus,
+  AIProviderId
+} from '../database/repositories/ai-telemetry.repository.js';
+import type { PromptConfigService } from './prompt-config.service.js';
+import { buildSystemPrompt, formatWhatsAppText } from '../config/character.js';
+import { extractJsonObject, isSilenceToken } from '../utils/chat-format.js';
+import { splitMessagesInHalf, truncateMessageContent } from '../utils/message-chunker.js';
+
+export type EmbeddingProviderMode = 'local' | 'fts_only' | 'gemini';
 
 export interface AIServiceConfig {
   metaProvider?: MetaAIProvider;
   externalProvider?: ExternalLLMProvider;
+  geminiProvider?: GeminiProvider;
+  localEmbeddingProvider?: LocalEmbeddingProvider;
+  telemetryRepo?: AITelemetryRepository;
+  promptConfigService?: PromptConfigService;
+  fastModel?: string;
+  geminiFastModel?: string;
+  embeddingProvider?: EmbeddingProviderMode;
+  groqDailyMaxCalls?: number;
+  geminiFallbackEnabled?: boolean;
+  geminiDailyMaxCalls?: number;
+  geminiEmbedDailyMaxCalls?: number;
+  metaUtilityTasksEnabled?: boolean;
+  metaFallbackChatEnabled?: boolean;
+  groqCooldownMs?: number;
+  groqRetryDelayMs?: number;
+  maskError?: (raw: string) => string;
+}
+
+function getStartOfTodayCordobaMs(): number {
+  const now = new Date();
+  const dateStr = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Argentina/Cordoba',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).format(now);
+  return new Date(`${dateStr}T00:00:00-03:00`).getTime();
+}
+
+function classifyErrorStatus(err: unknown): AIEventStatus {
+  if (err instanceof ProviderError) {
+    if (err.isRateLimit || err.statusCode === 429) return 'rate_limit';
+    if (err.isTimeout) return 'timeout';
+  }
+  const msg = String((err as any)?.message || err || '').toLowerCase();
+  if (msg.includes('429') || msg.includes('rate limit')) return 'rate_limit';
+  if (msg.includes('timeout') || msg.includes('aborterror')) return 'timeout';
+  return 'error';
+}
+
+function isTransientGroqError(err: unknown): boolean {
+  if (err instanceof ProviderError) {
+    if (err.isRateLimit || err.statusCode === 429) return false;
+    if (err.statusCode && err.statusCode >= 500 && err.statusCode < 600) return true;
+    if (err.isTimeout) return false; // Avoid doubling timeout wait
+  }
+  const msg = String((err as any)?.message || '').toLowerCase();
+  return msg.includes('fetch failed') || msg.includes('econnreset') || msg.includes('502') || msg.includes('503');
 }
 
 export class AIService {
   private metaProvider?: MetaAIProvider;
   private externalProvider?: ExternalLLMProvider;
-  private isMetaAiBusy: boolean = false;
+  private geminiProvider?: GeminiProvider;
+  private localEmbeddingProvider: LocalEmbeddingProvider;
+  private telemetryRepo?: AITelemetryRepository;
+  private promptConfigService?: PromptConfigService;
+  private fastModel: string;
+  private geminiFastModel: string;
+  private embeddingProvider: EmbeddingProviderMode;
+  private groqDailyMaxCalls: number;
+  private geminiFallbackEnabled: boolean;
+  private geminiDailyMaxCalls: number;
+  private geminiEmbedDailyMaxCalls: number;
+  private metaUtilityTasksEnabled: boolean;
+  private metaFallbackChatEnabled: boolean;
+  private groqCooldownMs: number;
+  private groqRetryDelayMs: number;
+  private groqPausedUntil: number = 0;
+  private maskError: (raw: string) => string;
 
   constructor(config: AIServiceConfig) {
     this.metaProvider = config.metaProvider;
     this.externalProvider = config.externalProvider;
+    this.geminiProvider = config.geminiProvider;
+    this.localEmbeddingProvider = config.localEmbeddingProvider || new LocalEmbeddingProvider(256);
+    this.telemetryRepo = config.telemetryRepo;
+    this.promptConfigService = config.promptConfigService;
+    this.fastModel = config.fastModel || 'qwen/qwen3.8-27b';
+    this.geminiFastModel = config.geminiFastModel || 'gemini-3.1-flash-lite';
+    this.embeddingProvider = config.embeddingProvider || 'local';
+    this.groqDailyMaxCalls = config.groqDailyMaxCalls ?? 0;
+    this.geminiFallbackEnabled = config.geminiFallbackEnabled ?? true;
+    this.geminiDailyMaxCalls = config.geminiDailyMaxCalls ?? 25;
+    this.geminiEmbedDailyMaxCalls = config.geminiEmbedDailyMaxCalls ?? 50;
+    this.metaUtilityTasksEnabled = config.metaUtilityTasksEnabled ?? false;
+    this.metaFallbackChatEnabled = config.metaFallbackChatEnabled ?? false;
+    this.groqCooldownMs = config.groqCooldownMs ?? 60_000;
+    this.groqRetryDelayMs = config.groqRetryDelayMs ?? 500;
+    this.maskError = config.maskError || ((s) => s);
+  }
+
+  public setPromptConfigService(service: PromptConfigService): void {
+    this.promptConfigService = service;
   }
 
   public get hasExternalProvider(): boolean {
-    return Boolean(this.externalProvider?.isConfigured);
+    return Boolean(this.externalProvider?.isConfigured || this.geminiProvider?.isConfigured);
+  }
+
+  public get hasGeminiProvider(): boolean {
+    return Boolean(this.geminiProvider?.isConfigured);
   }
 
   public get hasMetaProvider(): boolean {
     return Boolean(this.metaProvider?.isConfigured);
   }
 
+  public get isGroqCircuitOpen(): boolean {
+    return Date.now() < this.groqPausedUntil;
+  }
+
+  public getEmbeddingProviderMode(): EmbeddingProviderMode {
+    return this.embeddingProvider;
+  }
+
+  public getTodayGroqCalls(): number {
+    if (!this.telemetryRepo) return 0;
+    return this.telemetryRepo.getProviderCallsSince('groq', getStartOfTodayCordobaMs());
+  }
+
+  public getTodayGeminiCalls(): number {
+    if (!this.telemetryRepo) return 0;
+    return this.telemetryRepo.getProviderCallsSince('gemini', getStartOfTodayCordobaMs(), {
+      excludeTask: 'embedding'
+    });
+  }
+
+  public getTodayGeminiEmbedCalls(): number {
+    if (!this.telemetryRepo) return 0;
+    return this.telemetryRepo.getProviderCallsSince('gemini', getStartOfTodayCordobaMs(), {
+      task: 'embedding'
+    });
+  }
+
+  public getTodayProviderCalls(): {
+    groqToday: number;
+    geminiChatToday: number;
+    geminiEmbedToday: number;
+  } {
+    return {
+      groqToday: this.getTodayGroqCalls(),
+      geminiChatToday: this.getTodayGeminiCalls(),
+      geminiEmbedToday: this.getTodayGeminiEmbedCalls()
+    };
+  }
+
+  private canUseGroq(task: AITaskType, groupJid?: string | null): boolean {
+    if (!this.externalProvider?.isConfigured) return false;
+    if (this.isGroqCircuitOpen) return false;
+    if (this.groqDailyMaxCalls > 0) {
+      const usedToday = this.getTodayGroqCalls();
+      if (usedToday >= this.groqDailyMaxCalls) {
+        this.logTelemetry({
+          task,
+          provider: 'groq',
+          model: this.externalProvider.defaultModel || 'groq',
+          status: 'budget_cap',
+          isFallback: false,
+          fallbackFrom: 'groq_daily_cap_reached',
+          groupJid,
+          errorMessage: `Tope diario de Groq alcanzado (${usedToday}/${this.groqDailyMaxCalls}).`
+        });
+        console.warn(
+          `🛡️ [AIService] Tope diario de Groq alcanzado (${usedToday}/${this.groqDailyMaxCalls}).`
+        );
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private canUseGeminiEmbed(groupJid?: string | null): boolean {
+    if (!this.geminiProvider?.isConfigured) return false;
+    if (this.geminiEmbedDailyMaxCalls === 0) {
+      this.logTelemetry({
+        task: 'embedding',
+        provider: 'gemini',
+        model: this.geminiProvider.defaultEmbeddingModel,
+        status: 'budget_cap',
+        isFallback: false,
+        fallbackFrom: 'gemini_embed_disabled',
+        groupJid,
+        errorMessage: 'Tope diario de Gemini Embeddings en 0 (desactivado).'
+      });
+      return false;
+    }
+    const usedToday = this.getTodayGeminiEmbedCalls();
+    if (usedToday >= this.geminiEmbedDailyMaxCalls) {
+      this.logTelemetry({
+        task: 'embedding',
+        provider: 'gemini',
+        model: this.geminiProvider.defaultEmbeddingModel,
+        status: 'budget_cap',
+        isFallback: false,
+        fallbackFrom: 'gemini_embed_daily_cap_reached',
+        groupJid,
+        errorMessage: `Tope diario de Gemini Embeddings alcanzado (${usedToday}/${this.geminiEmbedDailyMaxCalls}).`
+      });
+      console.warn(
+        `🛡️ [AIService] Tope diario de Gemini Embeddings alcanzado (${usedToday}/${this.geminiEmbedDailyMaxCalls}).`
+      );
+      return false;
+    }
+    return true;
+  }
+
+  private canUseGemini(task: AITaskType, groupJid?: string | null): boolean {
+    if (!this.geminiProvider?.isConfigured) return false;
+    if (!this.geminiFallbackEnabled) {
+      this.logTelemetry({
+        task,
+        provider: 'gemini',
+        model: this.geminiProvider.defaultModel,
+        status: 'budget_cap',
+        isFallback: false,
+        fallbackFrom: 'gemini_disabled',
+        groupJid,
+        errorMessage: 'Fallback a Gemini desactivado en configuración para resguardar saldo.'
+      });
+      return false;
+    }
+    const usedToday = this.getTodayGeminiCalls();
+    if (usedToday >= this.geminiDailyMaxCalls) {
+      this.logTelemetry({
+        task,
+        provider: 'gemini',
+        model: this.geminiProvider.defaultModel,
+        status: 'budget_cap',
+        isFallback: false,
+        fallbackFrom: 'daily_cap_reached',
+        groupJid,
+        errorMessage: `Tope diario de Gemini alcanzado (${usedToday}/${this.geminiDailyMaxCalls}).`
+      });
+      console.warn(
+        `🛡️ [AIService] Tope diario de Gemini alcanzado (${usedToday}/${this.geminiDailyMaxCalls}). Bloqueando llamada paga.`
+      );
+      return false;
+    }
+    return true;
+  }
+
+  private logTelemetry(params: {
+    task: AITaskType;
+    provider: AIProviderId;
+    model: string;
+    status: AIEventStatus;
+    isFallback?: boolean;
+    fallbackFrom?: string | null;
+    promptTokens?: number;
+    completionTokens?: number;
+    totalTokens?: number;
+    latencyMs?: number;
+    groupJid?: string | null;
+    errorMessage?: string | null;
+  }): void {
+    this.telemetryRepo?.record({
+      ...params,
+      errorMessage: params.errorMessage ? this.maskError(params.errorMessage) : null
+    });
+  }
+
+  private async invokeProvider(
+    provider: ExternalLLMProvider | GeminiProvider,
+    prompt: string,
+    history: ChatMessage[],
+    options?: GenerateReplyOptions
+  ): Promise<ProviderReplyWithMeta> {
+    if (typeof provider.generateReplyWithMeta === 'function') {
+      return provider.generateReplyWithMeta(prompt, history, options);
+    }
+    const text = await provider.generateReply(prompt, history, options);
+    return {
+      text,
+      usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 }
+    };
+  }
+
+  private async callGroqWithOneRetry(
+    prompt: string,
+    history: ChatMessage[],
+    options?: GenerateReplyOptions
+  ): Promise<ProviderReplyWithMeta> {
+    try {
+      return await this.invokeProvider(this.externalProvider!, prompt, history, options);
+    } catch (err) {
+      if (isTransientGroqError(err) && this.groqRetryDelayMs > 0) {
+        console.warn('🔄 [AIService] Error transitorio en Groq. Reintentando 1 vez en Groq antes de usar Gemini...');
+        await new Promise((r) => setTimeout(r, this.groqRetryDelayMs));
+        return await this.invokeProvider(this.externalProvider!, prompt, history, options);
+      }
+      throw err;
+    }
+  }
+
+  public getRuntimeModels(): {
+    aiModel: string;
+    aiFastModel: string;
+    groqDailyMaxCalls: number;
+    geminiModel: string;
+    geminiFastModel: string;
+    geminiEmbeddingModel: string;
+    embeddingProvider: EmbeddingProviderMode;
+    geminiFallbackEnabled: boolean;
+    geminiDailyMaxCalls: number;
+    geminiEmbedDailyMaxCalls: number;
+    metaUtilityTasksEnabled: boolean;
+    metaFallbackChatEnabled: boolean;
+  } {
+    return {
+      aiModel: this.externalProvider?.defaultModel || '',
+      aiFastModel: this.fastModel,
+      groqDailyMaxCalls: this.groqDailyMaxCalls,
+      geminiModel: this.geminiProvider?.defaultModel || '',
+      geminiFastModel: this.geminiFastModel,
+      geminiEmbeddingModel: this.geminiProvider?.defaultEmbeddingModel || '',
+      embeddingProvider: this.embeddingProvider,
+      geminiFallbackEnabled: this.geminiFallbackEnabled,
+      geminiDailyMaxCalls: this.geminiDailyMaxCalls,
+      geminiEmbedDailyMaxCalls: this.geminiEmbedDailyMaxCalls,
+      metaUtilityTasksEnabled: this.metaUtilityTasksEnabled,
+      metaFallbackChatEnabled: this.metaFallbackChatEnabled
+    };
+  }
+
+  public updateRuntimeConfig(patch: {
+    aiModel?: string;
+    aiFastModel?: string;
+    groqDailyMaxCalls?: number;
+    geminiModel?: string;
+    geminiFastModel?: string;
+    geminiEmbeddingModel?: string;
+    embeddingProvider?: EmbeddingProviderMode;
+    geminiFallbackEnabled?: boolean;
+    geminiDailyMaxCalls?: number;
+    geminiEmbedDailyMaxCalls?: number;
+    metaUtilityTasksEnabled?: boolean;
+    metaFallbackChatEnabled?: boolean;
+  }): void {
+    if (patch.aiModel?.trim() && this.externalProvider) {
+      if (this.externalProvider.defaultModel !== patch.aiModel.trim()) {
+        this.groqPausedUntil = 0;
+      }
+      this.externalProvider.setDefaultModel(patch.aiModel.trim());
+    }
+    if (patch.aiFastModel?.trim()) {
+      if (this.fastModel !== patch.aiFastModel.trim()) {
+        this.groqPausedUntil = 0;
+      }
+      this.fastModel = patch.aiFastModel.trim();
+    }
+    if (typeof patch.groqDailyMaxCalls === 'number' && patch.groqDailyMaxCalls >= 0) {
+      this.groqDailyMaxCalls = patch.groqDailyMaxCalls;
+    }
+    if (
+      this.geminiProvider &&
+      (patch.geminiModel || patch.geminiFastModel || patch.geminiEmbeddingModel)
+    ) {
+      this.geminiProvider.setModels({
+        model: patch.geminiModel,
+        fastModel: patch.geminiFastModel,
+        embeddingModel: patch.geminiEmbeddingModel
+      });
+    }
+    if (patch.geminiFastModel?.trim()) {
+      this.geminiFastModel = patch.geminiFastModel.trim();
+    }
+    if (patch.embeddingProvider) {
+      this.embeddingProvider = patch.embeddingProvider;
+    }
+    if (typeof patch.geminiFallbackEnabled === 'boolean') {
+      this.geminiFallbackEnabled = patch.geminiFallbackEnabled;
+    }
+    if (typeof patch.geminiDailyMaxCalls === 'number' && patch.geminiDailyMaxCalls >= 0) {
+      this.geminiDailyMaxCalls = patch.geminiDailyMaxCalls;
+    }
+    if (typeof patch.geminiEmbedDailyMaxCalls === 'number' && patch.geminiEmbedDailyMaxCalls >= 0) {
+      this.geminiEmbedDailyMaxCalls = patch.geminiEmbedDailyMaxCalls;
+    }
+    if (typeof patch.metaUtilityTasksEnabled === 'boolean') {
+      this.metaUtilityTasksEnabled = patch.metaUtilityTasksEnabled;
+    }
+    if (typeof patch.metaFallbackChatEnabled === 'boolean') {
+      this.metaFallbackChatEnabled = patch.metaFallbackChatEnabled;
+    }
+  }
+
+  public async testConfiguredModels(): Promise<
+    Array<{ name: string; ok: boolean; latencyMs: number; detail?: string; error?: string }>
+  > {
+    const runProbe = async (
+      name: string,
+      provider: AIProviderId,
+      model: string,
+      fn: () => Promise<{ detail: string; usage?: { promptTokens: number; completionTokens: number; totalTokens: number } }>
+    ) => {
+      const t0 = Date.now();
+      try {
+        const res = await fn();
+        const latencyMs = Date.now() - t0;
+        this.logTelemetry({
+          task: 'probe',
+          provider,
+          model,
+          status: 'ok',
+          promptTokens: res.usage?.promptTokens ?? 0,
+          completionTokens: res.usage?.completionTokens ?? 0,
+          totalTokens: res.usage?.totalTokens ?? 0,
+          latencyMs
+        });
+        return { name, ok: true, latencyMs, detail: res.detail };
+      } catch (err: any) {
+        const latencyMs = Date.now() - t0;
+        const msg = (err?.message || String(err)).slice(0, 180);
+        this.logTelemetry({
+          task: 'probe',
+          provider,
+          model,
+          status: classifyErrorStatus(err),
+          latencyMs,
+          errorMessage: msg
+        });
+        return { name, ok: false, latencyMs, error: msg };
+      }
+    };
+
+    const tasks: Array<Promise<{ name: string; ok: boolean; latencyMs: number; detail?: string; error?: string }>> = [];
+
+    if (this.externalProvider?.isConfigured) {
+      const mainModel = this.externalProvider.defaultModel;
+      tasks.push(
+        runProbe(`Groq Principal (${mainModel})`, 'groq', mainModel, async () => {
+          const out = await this.invokeProvider(this.externalProvider!, 'Respondé solo: OK', [], {
+            maxTokens: 256,
+            temperature: 0,
+            timeoutMs: 10000
+          });
+          return { detail: `reply="${out.text.slice(0, 40)}" (${out.usage.totalTokens} tok)`, usage: out.usage };
+        })
+      );
+      if (this.fastModel !== mainModel) {
+        tasks.push(
+          runProbe(`Groq Rápido JSON (${this.fastModel})`, 'groq', this.fastModel, async () => {
+            const out = await this.invokeProvider(this.externalProvider!, 'Devolvé {"ok":true}', [], {
+              modelOverride: this.fastModel,
+              responseFormat: 'json',
+              maxTokens: 256,
+              temperature: 0,
+              timeoutMs: 10000
+            });
+            return { detail: `json=${out.text.slice(0, 50)} (${out.usage.totalTokens} tok)`, usage: out.usage };
+          })
+        );
+      }
+    }
+
+    if (this.embeddingProvider === 'local') {
+      tasks.push(
+        runProbe(`Embeddings RAG (${this.localEmbeddingProvider.modelId})`, 'local', this.localEmbeddingProvider.modelId, async () => {
+          const vec = this.localEmbeddingProvider.embedText('prueba en español');
+          return { detail: `dims=${vec.length} ($0.00 local)` };
+        })
+      );
+    } else if (this.embeddingProvider === 'gemini' && this.geminiProvider?.isConfigured) {
+      const gEmb = this.geminiProvider.defaultEmbeddingModel;
+      tasks.push(
+        runProbe(`Gemini Embeddings (${gEmb})`, 'gemini', gEmb, async () => {
+          const vec = await this.geminiProvider!.embedText('prueba', 'RETRIEVAL_QUERY', 10000);
+          return { detail: `dims=${vec.length} (API paga)` };
+        })
+      );
+    }
+
+    if (this.geminiProvider?.isConfigured && this.geminiFallbackEnabled) {
+      const gMain = this.geminiProvider.defaultModel;
+      tasks.push(
+        runProbe(`Gemini Fallback (${gMain})`, 'gemini', gMain, async () => {
+          const out = await this.invokeProvider(this.geminiProvider!, 'Respondé solo: OK', [], {
+            maxTokens: 256,
+            temperature: 0,
+            timeoutMs: 12000
+          });
+          return { detail: `reply="${out.text.slice(0, 40)}" (${out.usage.totalTokens} tok)`, usage: out.usage };
+        })
+      );
+    }
+
+    return Promise.all(tasks);
+  }
+
+  public getActiveProviderLabels(): string[] {
+    const labels: string[] = [];
+    if (this.externalProvider?.isConfigured) {
+      const capLabel =
+        this.groqDailyMaxCalls > 0
+          ? `${this.getTodayGroqCalls()}/${this.groqDailyMaxCalls} hoy`
+          : `${this.getTodayGroqCalls()} hoy · sin tope`;
+      labels.push(
+        this.isGroqCircuitOpen
+          ? `${this.externalProvider.name} (pausado por 429 · ${capLabel})`
+          : `${this.externalProvider.name} [primario gratis · ${capLabel}]`
+      );
+    }
+    if (this.geminiProvider?.isConfigured) {
+      const status = this.geminiFallbackEnabled
+        ? `fallback ${this.getTodayGeminiCalls()}/${this.geminiDailyMaxCalls} hoy`
+        : 'desactivado';
+      labels.push(`${this.geminiProvider.name} (${status})`);
+    }
+    const embLabel =
+      this.embeddingProvider === 'gemini'
+        ? `gemini (${this.getTodayGeminiEmbedCalls()}/${this.geminiEmbedDailyMaxCalls} hoy)`
+        : this.embeddingProvider;
+    labels.push(`RAG Embeddings: ${embLabel}`);
+    if (this.metaProvider?.isConfigured && (this.metaUtilityTasksEnabled || this.metaFallbackChatEnabled)) {
+      const modes = [
+        this.metaUtilityTasksEnabled ? 'utilidades' : null,
+        this.metaFallbackChatEnabled ? 'fallback chat' : null
+      ]
+        .filter(Boolean)
+        .join(', ');
+      labels.push(`${this.metaProvider.name} (${modes})`);
+    }
+    return labels;
+  }
+
+  private tripGroqCircuit(err: unknown): void {
+    if (err instanceof ProviderError && err.isRateLimit) {
+      const pauseMs = err.retryAfterMs || this.groqCooldownMs;
+      this.groqPausedUntil = Date.now() + pauseMs;
+      console.warn(
+        `⚡ [AIService] Circuit breaker activado para proveedor primario (${Math.round(pauseMs / 1000)}s) tras HTTP 429.`
+      );
+    }
+  }
+
+  private formatReplyOrSilence(raw: string, allowSilence?: boolean): string {
+    if (allowSilence && isSilenceToken(raw)) {
+      return '[SILENCIO]';
+    }
+    return formatWhatsAppText(raw);
+  }
+
   /**
-   * Genera una respuesta conversacional cotidiana.
-   * Concurrencia inteligente: si Meta AI está ocupado (demora 7-8s),
-   * deriva inmediatamente en paralelo al proveedor externo (Groq / OpenRouter, ~400ms)
-   * para no descartar ni retrasar ningún mensaje.
+   * Genera una respuesta conversacional priorizando siempre Groq (gratis) -> 1 retry transitorio -> Gemini (con tope diario).
    */
   public async generateConversationReply(
     prompt: string,
     history: ChatMessage[] = [],
-    options?: import('../ai/types.js').GenerateReplyOptions
+    options?: GenerateReplyOptions,
+    groupJid?: string | null
   ): Promise<{ text: string; providerUsed: string; latencyMs: number }> {
     const startTime = Date.now();
-    let reply: string | undefined;
-    let providerUsed = '';
-    let lastError: Error | undefined;
+    const errors: string[] = [];
+    let fallbackReason: string | null = null;
 
-    // Concurrencia: si Meta AI está ocupado con otra solicitud y hay proveedor externo configurado,
-    // respondemos en paralelo de inmediato por el proveedor externo.
-    if (this.isMetaAiBusy && this.externalProvider && this.externalProvider.isConfigured) {
-      console.log(`⚡ [AIService] Meta AI ocupado con otra solicitud. Derivando concurrentemente a ${this.externalProvider.name} en paralelo.`);
+    const customBase = this.promptConfigService?.get('chat_system');
+    const resolvedOptions: GenerateReplyOptions | undefined =
+      customBase && !options?.systemPrompt && !options?.rawPrompt
+        ? {
+            ...options,
+            systemPrompt: buildSystemPrompt({
+              userGender: options?.userGender,
+              userName: options?.userName,
+              isReplyingToBotJoke: options?.isReplyingToBotJoke,
+              personalityDirective: options?.personalityDirective,
+              relevantMemories: options?.relevantMemories,
+              intentHint: options?.intentHint,
+              allowSilence: options?.allowSilence,
+              customBasePrompt: customBase
+            })
+          }
+        : options;
+
+    // 1. Primario: Groq (gratis, con tope opcional configurable)
+    if (this.canUseGroq('chat', groupJid)) {
+      const groqModel = resolvedOptions?.modelOverride || this.externalProvider!.defaultModel || 'groq';
+      const t0 = Date.now();
       try {
-        reply = await this.externalProvider.generateReply(prompt, history, options);
-        providerUsed = `${this.externalProvider.name}-concurrent`;
+        const res = await this.callGroqWithOneRetry(prompt, history, resolvedOptions);
+        this.logTelemetry({
+          task: 'chat',
+          provider: 'groq',
+          model: groqModel,
+          status: 'ok',
+          promptTokens: res.usage.promptTokens,
+          completionTokens: res.usage.completionTokens,
+          totalTokens: res.usage.totalTokens,
+          latencyMs: Date.now() - t0,
+          groupJid
+        });
+        return {
+          text: this.formatReplyOrSilence(res.text, resolvedOptions?.allowSilence),
+          providerUsed: this.externalProvider!.name,
+          latencyMs: Date.now() - startTime
+        };
       } catch (err: any) {
-        console.warn(`⚠️ [AIService] Fallback concurrente falló: ${err?.message || err}. Esperando a Meta AI.`);
+        const errStatus = classifyErrorStatus(err);
+        fallbackReason = `groq:${errStatus}`;
+        this.tripGroqCircuit(err);
+        this.logTelemetry({
+          task: 'chat',
+          provider: 'groq',
+          model: groqModel,
+          status: errStatus,
+          latencyMs: Date.now() - t0,
+          groupJid,
+          errorMessage: err?.message || String(err)
+        });
+        errors.push(`${this.externalProvider!.name}: ${err?.message || err}`);
+        console.warn(`⚠️ [AIService] ${this.externalProvider!.name} falló (${errStatus}). Pasando a fallback.`);
+      }
+    } else if (this.externalProvider?.isConfigured && this.isGroqCircuitOpen) {
+      fallbackReason = 'groq:circuit_open';
+      console.log('⚡ [AIService] Circuit breaker de Groq abierto. Saltando a Gemini API.');
+    }
+
+    // 2. Fallback 1: Gemini API (solo si está habilitado y dentro del tope diario)
+    if (this.canUseGemini('chat', groupJid)) {
+      const gModel = this.geminiProvider!.defaultModel;
+      const t0 = Date.now();
+      try {
+        const res = await this.invokeProvider(this.geminiProvider!, prompt, history, resolvedOptions);
+        this.logTelemetry({
+          task: 'chat',
+          provider: 'gemini',
+          model: gModel,
+          status: 'ok',
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          promptTokens: res.usage.promptTokens,
+          completionTokens: res.usage.completionTokens,
+          totalTokens: res.usage.totalTokens,
+          latencyMs: Date.now() - t0,
+          groupJid
+        });
+        return {
+          text: this.formatReplyOrSilence(res.text, options?.allowSilence),
+          providerUsed: this.geminiProvider!.name,
+          latencyMs: Date.now() - startTime
+        };
+      } catch (err: any) {
+        const errStatus = classifyErrorStatus(err);
+        this.logTelemetry({
+          task: 'chat',
+          provider: 'gemini',
+          model: gModel,
+          status: errStatus,
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          latencyMs: Date.now() - t0,
+          groupJid,
+          errorMessage: err?.message || String(err)
+        });
+        errors.push(`${this.geminiProvider!.name}: ${err?.message || err}`);
       }
     }
 
-    // 1. Intentar con Meta AI si no se respondió concurrentemente y está configurado
-    if (!reply && this.metaProvider && this.metaProvider.isConfigured) {
-      this.isMetaAiBusy = true;
+    // 3. Fallback 2 (opcional): Meta AI Bridge
+    if (this.metaFallbackChatEnabled && this.metaProvider?.isConfigured) {
+      const t0 = Date.now();
       try {
-        reply = await this.metaProvider.generateReply(prompt, history, options);
-        providerUsed = this.metaProvider.name;
+        const raw = await this.metaProvider.generateReply(prompt, history, options);
+        this.logTelemetry({
+          task: 'chat',
+          provider: 'meta_ai',
+          model: 'meta-ai-bridge',
+          status: 'ok',
+          isFallback: true,
+          fallbackFrom: fallbackReason || 'no_api_available',
+          latencyMs: Date.now() - t0,
+          groupJid
+        });
+        return {
+          text: this.formatReplyOrSilence(raw, options?.allowSilence),
+          providerUsed: this.metaProvider.name,
+          latencyMs: Date.now() - startTime
+        };
       } catch (err: any) {
-        lastError = err;
-        console.warn(`⚠️ [AIService] Meta AI falló: ${err?.message || err}. Pasando a fallback.`);
-      } finally {
-        this.isMetaAiBusy = false;
+        this.logTelemetry({
+          task: 'chat',
+          provider: 'meta_ai',
+          model: 'meta-ai-bridge',
+          status: classifyErrorStatus(err),
+          isFallback: true,
+          fallbackFrom: fallbackReason || 'no_api_available',
+          latencyMs: Date.now() - t0,
+          groupJid,
+          errorMessage: err?.message || String(err)
+        });
+        errors.push(`${this.metaProvider.name}: ${err?.message || err}`);
       }
     }
 
-    // 2. Fallback externo
-    if (!reply && this.externalProvider && this.externalProvider.isConfigured) {
-      try {
-        reply = await this.externalProvider.generateReply(prompt, history, options);
-        providerUsed = this.externalProvider.name;
-      } catch (err: any) {
-        const metaMsg = lastError ? ` (Meta AI: ${lastError.message})` : '';
-        throw new Error(`Proveedor externo falló: ${err?.message || err}${metaMsg}`);
-      }
-    }
-
-    if (!reply) {
+    if (errors.length === 0) {
       throw new Error('No hay proveedores de IA disponibles para responder.');
     }
-
-    return {
-      text: formatWhatsAppText(reply),
-      providerUsed,
-      latencyMs: Date.now() - startTime
-    };
+    throw new Error(`Todos los proveedores de IA fallaron (${errors.join(' | ')})`);
   }
 
-  /**
-   * Genera una respuesta conversacional directa para grupos con contexto real
-   */
   public async generateGroupReply(
     groupJid: string,
     prompt: string,
@@ -102,74 +733,426 @@ export class AIService {
     options?: {
       userGender?: 'male' | 'female' | null;
       userName?: string;
-      isFlirting?: boolean;
       isReplyingToBotJoke?: boolean;
       personalityDirective?: string;
+      relevantMemories?: string[];
+      intentHint?: string;
+      allowSilence?: boolean;
+      maxHistoryMessages?: number;
     }
   ): Promise<string> {
     const formattedPrompt = `${senderName}: ${prompt}`;
-    const result = await this.generateConversationReply(formattedPrompt, recentHistory, {
-      userGender: options?.userGender,
-      userName: options?.userName || senderName,
-      isFlirting: options?.isFlirting,
-      isReplyingToBotJoke: options?.isReplyingToBotJoke,
-      personalityDirective: options?.personalityDirective
-    });
+    const result = await this.generateConversationReply(
+      formattedPrompt,
+      recentHistory,
+      {
+        userGender: options?.userGender,
+        userName: options?.userName || senderName,
+        isReplyingToBotJoke: options?.isReplyingToBotJoke,
+        personalityDirective: options?.personalityDirective,
+        relevantMemories: options?.relevantMemories,
+        intentHint: options?.intentHint,
+        allowSilence: options?.allowSilence,
+        maxHistoryMessages: options?.maxHistoryMessages
+      },
+      groupJid
+    );
     return result.text;
   }
 
   /**
-   * Genera una intervención espontánea con humor cordobés cuando se menciona a un miembro clave
+   * Clasificación/routing rápido en JSON (Groq primero -> Gemini con tope diario).
    */
-  public async generateSpontaneousIntervention(
-    targetName: string,
-    recentContext: string,
-    isFemale: boolean = false
-  ): Promise<string> {
-    const instruction = isFemale
-      ? `Haz un comentario breve, simpático y pícaro halagando a ${targetName} con admiración sincera (por ejemplo: que si hablan de la reina del grupo avisen que te peinás, que llegó la jefa del grupo o que andan todos pendientes de ella). Tono compinche, dulce y divertido con emojis (🐶, ✨, 👑). Cero descalificaciones. Máximo 2 oraciones breves. Incluye la mención "@${targetName}".`
-      : `Haz una broma breve, amable, cálida y divertida sobre ${targetName} con picardía inocente de sabandija mequetrefe (por ejemplo: que seguro está durmiendo como un tronco, que anda desaparecido, que le dio fiaquita o que se hace el importante). Tono cómplice, amigable y relajado con emojis (🐶, 😂, 😴). PROHIBIDO insultar o agredir. Máximo 2 oraciones breves. Incluye la mención "@${targetName}" en el chiste.`;
+  public async generateFastJson<T>(
+    systemPrompt: string,
+    userPrompt: string,
+    options?: { temperature?: number; maxTokens?: number; timeoutMs?: number }
+  ): Promise<{ data: T; providerUsed: string }> {
+    const errors: string[] = [];
+    let fallbackReason: string | null = null;
+    const jsonOpts: GenerateReplyOptions = {
+      systemPrompt,
+      responseFormat: 'json',
+      temperature: options?.temperature ?? 0.1,
+      maxTokens: options?.maxTokens ?? 300,
+      timeoutMs: options?.timeoutMs ?? 8000
+    };
 
-    const prompt = `Eres Mequetrefe, la mascota oficial y sabandija compinche del grupo de WhatsApp.
-En el grupo acaban de nombrar o hablar sobre ${targetName}.
-Contexto reciente de lo que dijeron:
-"${recentContext}"
-
-Instrucción:
-${instruction}`;
-
-    try {
-      if (!this.isMetaAiBusy && this.metaProvider && this.metaProvider.isConfigured) {
-        this.isMetaAiBusy = true;
-        try {
-          return formatWhatsAppText(await this.metaProvider.generateReply(prompt, []));
-        } finally {
-          this.isMetaAiBusy = false;
-        }
+    if (this.canUseGroq('router_json')) {
+      const t0 = Date.now();
+      try {
+        const res = await this.invokeProvider(this.externalProvider!, userPrompt, [], {
+          ...jsonOpts,
+          modelOverride: this.fastModel
+        });
+        this.logTelemetry({
+          task: 'router_json',
+          provider: 'groq',
+          model: this.fastModel,
+          status: 'ok',
+          promptTokens: res.usage.promptTokens,
+          completionTokens: res.usage.completionTokens,
+          totalTokens: res.usage.totalTokens,
+          latencyMs: Date.now() - t0
+        });
+        return { data: extractJsonObject<T>(res.text), providerUsed: `${this.externalProvider!.name}:${this.fastModel}` };
+      } catch (err: any) {
+        const errStatus = classifyErrorStatus(err);
+        fallbackReason = `groq:${errStatus}`;
+        this.tripGroqCircuit(err);
+        this.logTelemetry({
+          task: 'router_json',
+          provider: 'groq',
+          model: this.fastModel,
+          status: errStatus,
+          latencyMs: Date.now() - t0,
+          errorMessage: err?.message || String(err)
+        });
+        errors.push(`${this.externalProvider!.name}: ${err?.message || err}`);
+        console.warn(`⚠️ [AIService] Router rápido en ${this.externalProvider!.name} falló (${errStatus}). Pasando a Gemini.`);
       }
-      if (this.externalProvider && this.externalProvider.isConfigured) {
-        return formatWhatsAppText(await this.externalProvider.generateReply(prompt, [], { maxTokens: 250 }));
-      }
-    } catch {}
+    } else if (this.externalProvider?.isConfigured && this.isGroqCircuitOpen) {
+      fallbackReason = 'groq:circuit_open';
+    }
 
-    // Fallback simpático garantizado
-    return isFemale
-      ? `¡Epa, si hablan de la reina del grupo avisen que me pongo la mejor pilcha! Firme acá a la orden @${targetName} 🐶👑`
-      : `Epa che! Hablando de ${targetName}... seguro está durmiendo como un tronco este @${targetName} a esta hora 😂🐶😴`;
+    if (this.canUseGemini('router_json')) {
+      const t0 = Date.now();
+      try {
+        const res = await this.invokeProvider(this.geminiProvider!, userPrompt, [], {
+          ...jsonOpts,
+          timeoutMs: options?.timeoutMs ?? 10000,
+          modelOverride: this.geminiFastModel
+        });
+        this.logTelemetry({
+          task: 'router_json',
+          provider: 'gemini',
+          model: this.geminiFastModel,
+          status: 'ok',
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          promptTokens: res.usage.promptTokens,
+          completionTokens: res.usage.completionTokens,
+          totalTokens: res.usage.totalTokens,
+          latencyMs: Date.now() - t0
+        });
+        return { data: extractJsonObject<T>(res.text), providerUsed: `${this.geminiProvider!.name}:${this.geminiFastModel}` };
+      } catch (err: any) {
+        this.logTelemetry({
+          task: 'router_json',
+          provider: 'gemini',
+          model: this.geminiFastModel,
+          status: classifyErrorStatus(err),
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          latencyMs: Date.now() - t0,
+          errorMessage: err?.message || String(err)
+        });
+        errors.push(`${this.geminiProvider!.name}: ${err?.message || err}`);
+      }
+    }
+
+    throw new Error(
+      errors.length > 0
+        ? `No se pudo ejecutar generateFastJson (${errors.join(' | ')})`
+        : 'No hay proveedor IA disponible para clasificación rápida JSON.'
+    );
   }
 
   /**
-   * Genera el resumen incremental del grupo estilo crónica cronológica.
-   * REGLA ESTRICTA: Se procesa SÍ O SÍ a través del proveedor externo por API Key
-   * (Groq / OpenRouter) para soportar contextos amplios y proteger la cuenta contra baneos en WhatsApp.
+   * Extracción estructurada nocturna/silenciosa de memoria en JSON (Groq primero -> Gemini con tope diario).
+   * Si preferSplitOnTooLarge es true y Groq devuelve 413/TPM, relanza el error para que el llamador
+   * divida el lote a la mitad en Groq antes de recurrir a Gemini pago.
    */
+  public async generateExtractionJson<T>(
+    systemPrompt: string,
+    userPrompt: string,
+    options?: { temperature?: number; maxTokens?: number; timeoutMs?: number; preferSplitOnTooLarge?: boolean }
+  ): Promise<{ data: T; providerUsed: string }> {
+    const errors: string[] = [];
+    let fallbackReason: string | null = null;
+    const jsonOpts: GenerateReplyOptions = {
+      systemPrompt,
+      responseFormat: 'json',
+      temperature: options?.temperature ?? 0.2,
+      maxTokens: options?.maxTokens ?? 900,
+      timeoutMs: options?.timeoutMs ?? 30000
+    };
+
+    if (this.canUseGroq('memory_extract')) {
+      const model = this.externalProvider!.defaultModel || 'groq';
+      const t0 = Date.now();
+      try {
+        const res = await this.callGroqWithOneRetry(userPrompt, [], jsonOpts);
+        this.logTelemetry({
+          task: 'memory_extract',
+          provider: 'groq',
+          model,
+          status: 'ok',
+          promptTokens: res.usage.promptTokens,
+          completionTokens: res.usage.completionTokens,
+          totalTokens: res.usage.totalTokens,
+          latencyMs: Date.now() - t0
+        });
+        return { data: extractJsonObject<T>(res.text), providerUsed: this.externalProvider!.name };
+      } catch (err: any) {
+        const errStatus = classifyErrorStatus(err);
+        fallbackReason = `groq:${errStatus}`;
+        this.tripGroqCircuit(err);
+        this.logTelemetry({
+          task: 'memory_extract',
+          provider: 'groq',
+          model,
+          status: errStatus,
+          latencyMs: Date.now() - t0,
+          errorMessage: err?.message || String(err)
+        });
+        if (options?.preferSplitOnTooLarge && err instanceof ProviderError && err.isPayloadTooLarge) {
+          throw err;
+        }
+        errors.push(`${this.externalProvider!.name}: ${err?.message || err}`);
+      }
+    } else if (this.externalProvider?.isConfigured && this.isGroqCircuitOpen) {
+      fallbackReason = 'groq:circuit_open';
+    }
+
+    if (this.canUseGemini('memory_extract')) {
+      const gModel = this.geminiProvider!.defaultModel;
+      const t0 = Date.now();
+      try {
+        const res = await this.invokeProvider(this.geminiProvider!, userPrompt, [], jsonOpts);
+        this.logTelemetry({
+          task: 'memory_extract',
+          provider: 'gemini',
+          model: gModel,
+          status: 'ok',
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          promptTokens: res.usage.promptTokens,
+          completionTokens: res.usage.completionTokens,
+          totalTokens: res.usage.totalTokens,
+          latencyMs: Date.now() - t0
+        });
+        return { data: extractJsonObject<T>(res.text), providerUsed: this.geminiProvider!.name };
+      } catch (err: any) {
+        this.logTelemetry({
+          task: 'memory_extract',
+          provider: 'gemini',
+          model: gModel,
+          status: classifyErrorStatus(err),
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          latencyMs: Date.now() - t0,
+          errorMessage: err?.message || String(err)
+        });
+        errors.push(`${this.geminiProvider!.name}: ${err?.message || err}`);
+      }
+    }
+
+    throw new Error(
+      errors.length > 0
+        ? `No se pudo ejecutar generateExtractionJson (${errors.join(' | ')})`
+        : 'No hay proveedor IA disponible para extracción JSON.'
+    );
+  }
+
+  /**
+   * Genera embeddings locales 256d en español ($0.00, 0 llamadas a API).
+   */
+  public embedLocal(text: string): number[] {
+    return this.localEmbeddingProvider.embedText(text);
+  }
+
+  /**
+   * Genera embeddings con Gemini API respetando su tope diario independiente.
+   */
+  public async embedGemini(
+    text: string,
+    taskType: 'RETRIEVAL_DOCUMENT' | 'RETRIEVAL_QUERY' = 'RETRIEVAL_QUERY',
+    timeoutMs: number = 4000,
+    groupJid?: string | null
+  ): Promise<number[] | null> {
+    if (!this.canUseGeminiEmbed(groupJid)) {
+      return null;
+    }
+
+    const gEmb = this.geminiProvider!.defaultEmbeddingModel;
+    const t0 = Date.now();
+    try {
+      const vec = await this.geminiProvider!.embedText(text, taskType, timeoutMs);
+      const approxTokens = Math.max(1, Math.ceil((text || '').length / 4));
+      this.logTelemetry({
+        task: 'embedding',
+        provider: 'gemini',
+        model: gEmb,
+        status: 'ok',
+        promptTokens: approxTokens,
+        totalTokens: approxTokens,
+        latencyMs: Date.now() - t0,
+        groupJid
+      });
+      return vec;
+    } catch (err: any) {
+      this.logTelemetry({
+        task: 'embedding',
+        provider: 'gemini',
+        model: gEmb,
+        status: classifyErrorStatus(err),
+        latencyMs: Date.now() - t0,
+        groupJid,
+        errorMessage: err?.message || String(err)
+      });
+      console.warn(`⚠️ [AIService] Falló embedding Gemini (fallback a local/FTS5): ${err?.message || err}`);
+      return null;
+    }
+  }
+
+  /**
+   * Genera embeddings para RAG según el modo activo:
+   * - 'local' (default): hashing local en español ($0.00, 0 llamadas a API).
+   * - 'fts_only': devuelve null (solo FTS5).
+   * - 'gemini': usa Gemini API (respetando tope diario independiente y registrando costo).
+   */
+  public async embedText(
+    text: string,
+    taskType: 'RETRIEVAL_DOCUMENT' | 'RETRIEVAL_QUERY' = 'RETRIEVAL_QUERY',
+    timeoutMs: number = 4000
+  ): Promise<number[] | null> {
+    if (this.embeddingProvider === 'fts_only') {
+      return null;
+    }
+
+    if (this.embeddingProvider === 'local') {
+      const t0 = Date.now();
+      const vec = this.embedLocal(text);
+      this.logTelemetry({
+        task: 'embedding',
+        provider: 'local',
+        model: this.localEmbeddingProvider.modelId,
+        status: 'ok',
+        latencyMs: Date.now() - t0
+      });
+      return vec;
+    }
+
+    return this.embedGemini(text, taskType, timeoutMs);
+  }
+
+  private async runUtilityTask(
+    prompt: string,
+    options?: { maxTokens?: number; rawPrompt?: boolean }
+  ): Promise<string | null> {
+    let fallbackReason: string | null = null;
+
+    if (this.metaUtilityTasksEnabled && this.metaProvider?.isConfigured) {
+      const t0 = Date.now();
+      try {
+        const reply = await this.metaProvider.generateReply(prompt, [], {
+          rawPrompt: options?.rawPrompt ?? true
+        });
+        if (reply && reply.trim().length > 0) {
+          this.logTelemetry({
+            task: 'utility',
+            provider: 'meta_ai',
+            model: 'meta-ai-bridge',
+            status: 'ok',
+            latencyMs: Date.now() - t0
+          });
+          return reply.trim();
+        }
+      } catch (err: any) {
+        fallbackReason = 'meta_ai:error';
+        this.logTelemetry({
+          task: 'utility',
+          provider: 'meta_ai',
+          model: 'meta-ai-bridge',
+          status: classifyErrorStatus(err),
+          latencyMs: Date.now() - t0,
+          errorMessage: err?.message || String(err)
+        });
+        console.warn(`⚠️ [AIService] Meta AI utility falló: ${err?.message || err}. Pasando a API externa.`);
+      }
+    }
+
+    if (this.canUseGroq('utility')) {
+      const model = this.externalProvider!.defaultModel || 'groq';
+      const t0 = Date.now();
+      try {
+        const res = await this.invokeProvider(this.externalProvider!, prompt, [], {
+          maxTokens: options?.maxTokens ?? 250
+        });
+        this.logTelemetry({
+          task: 'utility',
+          provider: 'groq',
+          model,
+          status: 'ok',
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          promptTokens: res.usage.promptTokens,
+          completionTokens: res.usage.completionTokens,
+          totalTokens: res.usage.totalTokens,
+          latencyMs: Date.now() - t0
+        });
+        if (res.text && res.text.trim().length > 0) return res.text.trim();
+      } catch (err: any) {
+        const status = classifyErrorStatus(err);
+        fallbackReason = `groq:${status}`;
+        this.tripGroqCircuit(err);
+        this.logTelemetry({
+          task: 'utility',
+          provider: 'groq',
+          model,
+          status,
+          latencyMs: Date.now() - t0,
+          errorMessage: err?.message || String(err)
+        });
+      }
+    }
+
+    if (this.canUseGemini('utility')) {
+      const gModel = this.geminiProvider!.defaultModel;
+      const t0 = Date.now();
+      try {
+        const res = await this.invokeProvider(this.geminiProvider!, prompt, [], {
+          maxTokens: options?.maxTokens ?? 250
+        });
+        this.logTelemetry({
+          task: 'utility',
+          provider: 'gemini',
+          model: gModel,
+          status: 'ok',
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          promptTokens: res.usage.promptTokens,
+          completionTokens: res.usage.completionTokens,
+          totalTokens: res.usage.totalTokens,
+          latencyMs: Date.now() - t0
+        });
+        if (res.text && res.text.trim().length > 0) return res.text.trim();
+      } catch (err: any) {
+        this.logTelemetry({
+          task: 'utility',
+          provider: 'gemini',
+          model: gModel,
+          status: classifyErrorStatus(err),
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          latencyMs: Date.now() - t0,
+          errorMessage: err?.message || String(err)
+        });
+      }
+    }
+
+    return null;
+  }
+
   public async generateIncrementalSummary(
     previousSummary: string | null,
-    newMessages: StoredMessage[]
+    newMessages: StoredMessage[],
+    _depth: number = 0
   ): Promise<string> {
-    if (!this.externalProvider || !this.externalProvider.isConfigured) {
+    if (!this.externalProvider?.isConfigured && !this.geminiProvider?.isConfigured) {
       throw new Error(
-        'El comando /resumen requiere configurar una API Key externa (ej: Groq / AI_API_KEY) en .env para procesar historiales sin riesgo de baneo en WhatsApp.'
+        'El comando /resumen requiere configurar una API Key externa (AI_API_KEY o GEMINI_API_KEY) en .env.'
       );
     }
 
@@ -177,258 +1160,254 @@ ${instruction}`;
       return previousSummary || 'Aún no hay mensajes registrados para resumir.';
     }
 
-    // Formatear mensajes nuevos
     const formattedMessages = newMessages
-      .map((m) => `[${m.senderName}]: ${m.content}`)
+      .map((m) => `[${m.senderName}]: ${truncateMessageContent(m.content, 320)}`)
       .join('\n');
+    const cappedPrev = previousSummary ? previousSummary.trim().slice(0, 2400) : null;
+    const systemPrompt =
+      this.promptConfigService?.get('summary_system') ||
+      `Sos Mequetrefe 🐶, la mascota virtual del grupo, contando el resumen como el chusma simpático que escuchó todo desde su cucha. Voseo con toque cordobés.
 
-    const systemPrompt = `Sos el cronista oficial del grupo de WhatsApp.
-Tu misión es redactar un resumen entretenido, con un tono cálido, relajado y con chispa, contando lo más relevante en el orden cronológico en que fue pasando la charla.
+Formato de WhatsApp (negrita con un solo asterisco):
+📋 *RESUMEN DE LA CHARLA*
+- Máximo 5 o 6 momentos en orden cronológico, cada uno con subtítulo ingenioso y emoji.
+- Alguna frase textual memorable entre comillas cuando sume.
+- Un remate corto con onda.
+📌 *En pocas palabras:* Tema 1 → Tema 2 → Tema 3
 
-Pautas de estilo obligatorias:
-1. Encabezado: 📋 *RESUMEN DE LA CHARLA*
-2. Desarrollo cronológico por momentos/hitos:
-   - Usa subtítulos ingeniosos con emojis según lo que pasó (ejemplos: 💀 *La frase que complicó todo*, 🐶 *El protagonista inesperado*, ❤️ *Momento profundo*, 🛋️ *La tragedia del sillón*, 🐕 *Plot twist jurídico*).
-   - No fuerces premios a menos que pinte natural; lo principal es la narrativa entretenida y amigable.
-   - Cuenta la anécdota y cita frases textuales memorables de los integrantes entre comillas cuando sumen gracia.
-3. Cierre con onda:
-   - Un remate divertido o reflexión sobre el grupo.
-   - 📌 *En pocas palabras (Timeline):* Tema 1 → Tema 2 → Tema 3...
-   - Un toque final simpático ("Un grupo completamente normal. 👍").
+Máximo 1800 caracteres. Si actualizás un resumen previo, fusioná temas repetidos. No inventes nada ni describas stickers, imágenes, audios o videos. Dejá afuera salud, plata, peleas y chistes sexuales o discriminatorios. Chicana suave, sin dejar mal parado a nadie.`;
 
-Usa formato de WhatsApp (*negrita* con un solo asterisco). No inventes datos que no estén en la conversación.`;
+    const prompt = cappedPrev
+      ? `Tienes un resumen acumulado de lo conversado previamente en el día:\n"""\n${cappedPrev}\n"""\n\nA continuación se presentan los NUEVOS mensajes:\n"""\n${formattedMessages}\n"""\n\nActualizá el resumen fusionando temas repetidos y manteniendo máximo 1800 caracteres.`
+      : `Conversación a resumir:\n"""\n${formattedMessages}\n"""\n\nPor favor, armá la crónica de la charla de hoy.`;
 
-    let prompt = '';
-    if (previousSummary) {
-      prompt = `Tienes un resumen acumulado de lo conversado previamente en el día:\n"""\n${previousSummary}\n"""\n\nA continuación se presentan los NUEVOS mensajes de la conversación:\n"""\n${formattedMessages}\n"""\n\nPor favor, genera el resumen consolidado manteniendo el estilo de crónica amigable y orden cronológico.`;
-    } else {
-      prompt = `Conversación a resumir:\n"""\n${formattedMessages}\n"""\n\nPor favor, genera la crónica de la charla de hoy.`;
+    const errors: string[] = [];
+    let fallbackReason: string | null = null;
+
+    if (this.canUseGroq('summary')) {
+      const model = this.externalProvider!.defaultModel || 'groq';
+      const t0 = Date.now();
+      try {
+        const res = await this.callGroqWithOneRetry(prompt, [], {
+          maxTokens: 950,
+          systemPrompt
+        });
+        this.logTelemetry({
+          task: 'summary',
+          provider: 'groq',
+          model,
+          status: 'ok',
+          promptTokens: res.usage.promptTokens,
+          completionTokens: res.usage.completionTokens,
+          totalTokens: res.usage.totalTokens,
+          latencyMs: Date.now() - t0
+        });
+        return res.text.trim();
+      } catch (err: any) {
+        const status = classifyErrorStatus(err);
+        fallbackReason = `groq:${status}`;
+        this.tripGroqCircuit(err);
+        this.logTelemetry({
+          task: 'summary',
+          provider: 'groq',
+          model,
+          status,
+          latencyMs: Date.now() - t0,
+          errorMessage: err?.message || String(err)
+        });
+        if (err instanceof ProviderError && err.isPayloadTooLarge && newMessages.length >= 6 && _depth < 2) {
+          console.warn(
+            `✂️ [AIService] Payload demasiado grande en Groq para resumen (${newMessages.length} msgs). Dividiendo en 2 tramos...`
+          );
+          const [firstHalf, secondHalf] = splitMessagesInHalf(newMessages);
+          const midSummary = await this.generateIncrementalSummary(cappedPrev, firstHalf, _depth + 1);
+          return this.generateIncrementalSummary(midSummary, secondHalf, _depth + 1);
+        }
+        errors.push(`${this.externalProvider!.name}: ${err?.message || err}`);
+      }
     }
 
-    const reply = await this.externalProvider.generateReply(prompt, [], {
-      maxTokens: 1500,
-      systemPrompt
-    });
-    return reply.trim();
+    if (this.canUseGemini('summary')) {
+      const gModel = this.geminiProvider!.defaultModel;
+      const t0 = Date.now();
+      try {
+        const res = await this.invokeProvider(this.geminiProvider!, prompt, [], {
+          maxTokens: 950,
+          systemPrompt
+        });
+        this.logTelemetry({
+          task: 'summary',
+          provider: 'gemini',
+          model: gModel,
+          status: 'ok',
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          promptTokens: res.usage.promptTokens,
+          completionTokens: res.usage.completionTokens,
+          totalTokens: res.usage.totalTokens,
+          latencyMs: Date.now() - t0
+        });
+        return res.text.trim();
+      } catch (err: any) {
+        this.logTelemetry({
+          task: 'summary',
+          provider: 'gemini',
+          model: gModel,
+          status: classifyErrorStatus(err),
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          latencyMs: Date.now() - t0,
+          errorMessage: err?.message || String(err)
+        });
+        errors.push(`${this.geminiProvider!.name}: ${err?.message || err}`);
+      }
+    }
+
+    throw new Error(`No se pudo generar el resumen (${errors.join(' | ')})`);
   }
 
-  /**
-   * Genera un saludo de cumpleaños personalizado considerando el género/pronombre
-   */
   public async generateBirthdayGreeting(
     userName: string,
     gender?: 'male' | 'female' | null
   ): Promise<string> {
     let genderDirective = '';
-    if (gender === 'female') {
-      genderDirective = ' Trata a la persona como mujer (amiga, genia, crack, cumpleañera).';
-    } else if (gender === 'male') {
-      genderDirective = ' Trata a la persona como hombre (amigo, fiera, crack, cumpleañero).';
-    }
+    if (gender === 'female') genderDirective = ' Trata a la persona en femenino (cumpleañera).';
+    else if (gender === 'male') genderDirective = ' Trata a la persona en masculino (cumpleañero).';
 
-    const prompt = `Genera un saludo de cumpleaños muy cálido, divertido y alegre para @${userName} de parte del grupo de amigos de WhatsApp como Mequetrefe (la mascota del grupo).${genderDirective} Usa modismos argentinos de buena onda ("de una", "a pleno", "crack"), emojis festivos (🎉, 🎂, 🚀, 🐶) y mantenlo breve (máximo 2 oraciones).`;
-    try {
-      if (this.externalProvider && this.externalProvider.isConfigured) {
-        return await this.externalProvider.generateReply(prompt, [], { maxTokens: 250 });
-      }
-      if (this.metaProvider && this.metaProvider.isConfigured) {
-        return await this.metaProvider.generateReply(prompt, []);
-      }
-    } catch (e) {
-      // Fallback estático seguro
-    }
-    const suffix = gender === 'female' ? 'genia' : gender === 'male' ? 'fiera' : 'crack';
-    return `🎉🎂 ¡Muy feliz cumpleaños @${userName} ${suffix}! Que pases un día increíble y que se festeje a pleno 🚀✨🐶`;
+    const template =
+      this.promptConfigService?.get('utility_birthday') ||
+      'Sos Mequetrefe 🐶, la mascota virtual del grupo, cordobés, cariñoso y comilón. Saludá por su cumple a @{userName} en nombre del grupo.{genderDirective} Máximo 2 oraciones, voseo, sin ¿ ni ¡, con emojis (🎉🎂🐶). Podés reclamar torta.';
+    const prompt = template
+      .replace(/\{userName\}/g, userName)
+      .replace(/\{genderDirective\}/g, genderDirective);
+    const reply = await this.runUtilityTask(prompt, { maxTokens: 200 });
+    if (reply) return formatWhatsAppText(reply);
+    return `🎉🎂 Muy feliz cumpleaños @${userName}! Que pases un día hermoso y guarden un pedazo de torta 🐶✨`;
   }
 
-  /**
-   * Genera un mensaje de reactivación por inactividad sin repetición de temas
-   */
   public async generateInactivityNudge(
     freshContext?: string,
     targetMention?: { phone: string; name: string }
   ): Promise<string> {
-    const angleTypes = [
-      'humor_silencio',
-      'debate_random',
-      'chicana_compinche'
-    ];
+    const angleTypes = ['humor_silencio', 'debate_random', 'pregunta_cotidiana'];
     const chosenAngle = angleTypes[Math.floor(Math.random() * angleTypes.length)];
 
-    let prompt = `El grupo de WhatsApp lleva varias horas en silencio total. Genera un mensaje compinche, ocurrente y divertido para reactivar la conversación como la mascota del grupo. Máximo 2 oraciones breves y con emojis.`;
-
+    let prompt =
+      this.promptConfigService?.get('utility_inactivity') ||
+      'Sos Mequetrefe 🐶, la mascota virtual del grupo. Hace horas que nadie escribe. Tirá un mensaje para reactivar la charla: haciéndote el abandonado en chiste, con hambre o con una pregunta para debatir. Máximo 2 oraciones, voseo, sin ¿ ni ¡, con emojis.';
     if (targetMention) {
       const isLid = targetMention.phone.length >= 14 && !targetMention.phone.startsWith('54');
       const tagText = isLid ? targetMention.name : `@${targetMention.phone}`;
-      prompt += ` Menciona puntualmente a ${tagText} preguntándole en qué anda o tirándole una chicana sana.`;
+      prompt += ` Nombrá a ${tagText} preguntándole en qué anda hoy.`;
     }
-
     if (freshContext && freshContext.trim().length > 0) {
-      prompt += ` Tema reciente del que charlaban: "${freshContext}". Puedes retomarlo con gracia.`;
+      prompt += ` Tema reciente del que charlaban: "${freshContext}".`;
     } else if (chosenAngle === 'debate_random') {
-      prompt += ` Abre un debate random o pregunta cotidiana picante para que todos salten a opinar (ej: debate gastronómico argentino, series, música, clima, mate dulce vs amargo, etc.).`;
-    } else {
-      prompt += ` Haz un chiste sobre el silencio absoluto del grupo (ej: si se quedaron sin señal, si se durmieron todos, si están esperando que hable el otro, o si parecen un desierto). No hables de comida ni de hambre salvo que el contexto lo pida explícitamente.`;
+      prompt += ` Podés abrir un debate liviano cotidiano (series, música, juegos, comida argentina, mate).`;
     }
 
-    try {
-      if (this.externalProvider && this.externalProvider.isConfigured) {
-        return (await this.externalProvider.generateReply(prompt, [])).trim();
-      }
-      if (this.metaProvider && this.metaProvider.isConfigured) {
-        return (await this.metaProvider.generateReply(prompt, [])).trim();
-      }
-    } catch (e) {}
+    const reply = await this.runUtilityTask(prompt, { maxTokens: 180 });
+    if (reply) return formatWhatsAppText(reply);
 
-    // Fallbacks dinámicos seguros
     if (targetMention) {
       const isLid = targetMention.phone.length >= 14 && !targetMention.phone.startsWith('54');
       const tagText = isLid ? `*${targetMention.name}*` : `@${targetMention.phone}`;
-      return `🤖 ¡El grupo está sospechosamente quieto! ${tagText} tirá un centro che, ¿en qué andás hoy? 👀☕`;
+      return `Qué quieto que está el grupo hoy, ${tagText} en qué andás? 👀☕`;
     }
     const fallbackNudges = [
-      '🤖 Che, este grupo está más silencioso que biblioteca de noche... ¿Todos sobrevivieron al día o qué onda? 😂☕',
-      '👀 ¿Se les cortó el WiFi a todos o están esperando que hable el otro para saltar? Despierten che 🚀',
-      '🤔 Pregunta seria para romper el hielo en este desierto: ¿el mate va con o sin yuyos? Abran debate 👇🧉',
-      '🐶 Che, asomo la patita porque acá no vuela una mosca... ¿en qué andan metidos hoy? ✨'
+      'Che, este grupo está más silencioso que biblioteca de noche... cómo vienen llevando el día? ☕',
+      'Se les cortó el WiFi a todos o están todos concentrados hoy? 👀',
+      'Pregunta random para cortar el silencio: qué están escuchando o mirando estos días? 🎧🍿',
+      'Asomo la patita por acá a ver cómo anda la banda hoy 🐶✨'
     ];
     return fallbackNudges[Math.floor(Math.random() * fallbackNudges.length)];
   }
 
-  /**
-   * Genera un mensaje humorístico de "Búsqueda de Paradero" para miembros inactivos (+7 días)
-   */
-  public async generateGhostMemberCallout(userPhone: string, userName: string, daysInactive: number): Promise<string> {
+  public async generateGhostMemberCallout(
+    userPhone: string,
+    userName: string,
+    daysInactive: number
+  ): Promise<string> {
     const isLid = userPhone.length >= 14 && !userPhone.startsWith('54');
     const displayTag = isLid && userName ? `*${userName}*` : `@${userPhone}`;
-    const prompt = `Un miembro del grupo de WhatsApp (${userName}) lleva ${daysInactive} días sin escribir un solo mensaje. Genera un aviso divertido y con mucha buena onda de "Búsqueda de Paradero / Alerta Fantasma" nombrando o etiquetando a ${displayTag}. Pregúntale si está vivo, si lo secuestraron los extraterrestres o si cambió de vida, y pídele que mande una señal de vida aunque sea un sticker. Máximo 2 oraciones, tono compinche argentino con emojis.`;
+    const template =
+      this.promptConfigService?.get('utility_ghost') ||
+      'Sos Mequetrefe 🐶. {userName} lleva {daysInactive} días sin escribir. Nombralo como {displayTag}, decile que se lo extraña y pedile una señal de vida, sin reproches ni suponer que le pasó algo. Máximo 2 oraciones, voseo, sin ¿ ni ¡, con emojis.';
+    const prompt = template
+      .replace(/\{userName\}/g, userName)
+      .replace(/\{daysInactive\}/g, String(daysInactive))
+      .replace(/\{displayTag\}/g, displayTag);
 
-    try {
-      if (this.externalProvider && this.externalProvider.isConfigured) {
-        return (await this.externalProvider.generateReply(prompt, [])).trim();
-      }
-      if (this.metaProvider && this.metaProvider.isConfigured) {
-        return (await this.metaProvider.generateReply(prompt, [])).trim();
-      }
-    } catch (e) {}
-
-    return `👻 *REPORTE DE PERSONAS PERDIDAS* 🔍\nChe ${displayTag}, ¡hace más de una semana que no te leemos por acá! ¿Todo bien o te tragó la tierra? 🛸 ¡Mandá una señal de vida aunque sea un sticker che! 😂`;
+    const reply = await this.runUtilityTask(prompt, { maxTokens: 160 });
+    if (reply) return formatWhatsAppText(reply);
+    return `Che ${displayTag}, hace varios días que no te leemos por acá, se te extraña! Mandá una señal de vida cuando puedas 👋🐶`;
   }
 
-  /**
-   * Genera una intervención espontánea ingeniosa y compinche sobre la conversación activa
-   */
   public async generateSpontaneousChimeIn(recentConversation: string): Promise<string> {
-    const prompt = `Estás escuchando la conversación en un grupo de amigos de WhatsApp donde eres la mascota compinche (Mequetrefe).
-Los humanos están charlando de esto:
+    const prompt = `Estás leyendo esta charla en un grupo de amigos de WhatsApp como Mequetrefe:
 """
 ${recentConversation}
 """
-Entrométete como un sabandija mequetrefe simpático y pícaro: de forma espontánea, breve y divertida (máximo 1 o 2 oraciones). Puedes acotar un remate gracioso, dar una opinión inesperada o festejar una ocurrencia con buena onda. Habla como un argentino real en WhatsApp, siempre amable y sin ser pesado ni agresivo.`;
+Respondé en 1 o 2 líneas naturales con español argentino relajado y buena onda.`;
 
-    try {
-      if (this.externalProvider && this.externalProvider.isConfigured) {
-        return formatWhatsAppText(await this.externalProvider.generateReply(prompt, []));
-      }
-      if (!this.isMetaAiBusy && this.metaProvider && this.metaProvider.isConfigured) {
-        this.isMetaAiBusy = true;
-        try {
-          return formatWhatsAppText(await this.metaProvider.generateReply(prompt, []));
-        } finally {
-          this.isMetaAiBusy = false;
-        }
-      }
-    } catch (e) {}
-
-    return `Perdón que me meta che, pero venía leyendo la charla y no podía quedarme callado... ¡qué temita metieron sobre la mesa! 😂🍿`;
+    const result = await this.generateConversationReply(prompt, [], {
+      allowSilence: false,
+      maxHistoryMessages: 6
+    });
+    return result.text;
   }
 
-  /**
-   * Colección de al menos 16 aperturas dinámicas con energía positiva
-   */
   private static readonly MORNING_GREETINGS = [
-    '☀️ *¡Buen día, gente!* Espero que hayan arrancado el día con todo ☕🚀',
-    '☀️ *¡Arriba ese ánimo, equipo!* Que hoy sea una gran jornada para todos ☕✨',
-    '☕ *¡Buen día para todos!* Taza de café en mano y a encarar la jornada con la mejor vibra 🚀',
-    '🌅 *¡Muy buenos días a toda la banda!* Arrancamos un nuevo día con todo el ritmo 🧉⚡',
-    '☀️ *¡Buen día, gente linda!* Espero que hayan descansado de diez y estén listos para romperla hoy 💪🚀',
-    '🧉 *¡Buen día a todos!* Mate listo y a encarar este día con toda la energía ✨',
-    '☀️ *¡Hola a todos!* ¡Muy buen día! Que tengan una jornada productiva y sin dolores de cabeza ☕😎',
-    '🚀 *¡Buen día!* Nuevo día, nuevas metas. ¡A darle para adelante con todo! ☕💪',
-    '✨ *¡Muy buenos días!* Que tengan un día espectacular y lleno de buenas noticias ☕🎉',
-    '☀️ *¡Arriba gente!* Ya amaneció y hay que meterle pilas a esta jornada 🧉🚀',
-    '☕ *¡Buen día, cracks!* Que no falte el café ni las ganas de encarar la rutina hoy 💻🔥',
-    '🌅 *¡Buen día, gente bella!* Arrancamos con toda la actitud positiva para hoy ☕✨',
-    '☀️ *¡Buenas, buenas!* Espero que arranquen este día con una sonrisa y pilas recargadas 🚀🧉',
-    '🔥 *¡Buen día a todo el grupo!* A ponerle garra y buena onda a lo que toque hacer hoy ☕💪',
-    '☀️ *¡Buen día a la mejor comunidad!* Que tengan una jornada liviana, productiva y de diez ☕🙌',
-    '☕ *¡Arriba todo el mundo!* Despertando motores para tener un día increíble 🚀✨'
+    '☀️ *Buen día, gente!* Espero que arranquen con toda la onda hoy ☕',
+    '☀️ *Arriba ese ánimo!* Que hoy sea una linda jornada para todos ✨',
+    '☕ *Buen día para todos!* Café en mano y a encarar el día tranquilos',
+    '🌅 *Muy buenos días a la banda!* Que tengan un gran día hoy 🧉',
+    '☀️ *Buen día!* Espero que hayan descansado bien y venga liviana la jornada 💪',
+    '🧉 *Buen día a todos!* Mate listo y a arrancar con buena energía ✨',
+    '☀️ *Hola gente!* Buen día, que sea una jornada sin dolores de cabeza ☕',
+    '🚀 *Buen día!* Nuevo día para avanzar con calma y buen humor',
+    '✨ *Muy buenos días!* Que hoy traiga puras buenas noticias ☕',
+    '☀️ *Buen día!* Ya amaneció, a meterle ganas de a poco 🧉',
+    '☕ *Buen día grupo!* Que no falte el café ni las buenas charlas hoy',
+    '🌅 *Buen día!* Arrancamos con la mejor energía para hoy ✨',
+    '☀️ *Buenas, buenas!* Ojalá tengan un día de diez hoy 🧉',
+    '🔥 *Buen día a todo el grupo!* A encarar la rutina con buena onda ☕',
+    '☀️ *Buen día gente linda!* Que sea una jornada tranquila y linda 🙌',
+    '☕ *Buen día!* Despertando motores para hoy ✨'
   ];
 
-  /**
-   * Genera un saludo matutino dinámico variando entre 16+ opciones o mediante IA si está disponible.
-   * REGLA ESTRICTA: El saludo no debe mencionar días de la semana ni fechas, para no duplicar ni contradecir el renglón de la fecha.
-   */
-  public async generateDynamicMorningGreeting(dayInfo?: string): Promise<string> {
+  public async generateDynamicMorningGreeting(_dayInfo?: string): Promise<string> {
     const greetings = AIService.MORNING_GREETINGS;
     const randomFallback = greetings[Math.floor(Math.random() * greetings.length)];
     const daysRegex = /\b(lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)\b/i;
 
-    // Si hay IA disponible, intentamos enriquecer o variar dinámicamente
-    if (this.metaProvider && this.metaProvider.isConfigured) {
-      try {
-        const prompt = `Genera un saludo matutino breve y cálido (máximo 1 línea) para un grupo de WhatsApp de amigos en Argentina. Usa emojis de mañana y café (☀️, ☕, 🚀, 🧉). Tono compinche y con buena onda.
-REGLA ESTRICTA Y OBLIGATORIA:
-PROHIBIDO TERMINANTEMENTE mencionar días de la semana (NO digas lunes, martes, miércoles, etc.) ni fechas numéricas, ya que la fecha exacta se imprime justo debajo. Solo desea un gran día o saluda alegremente. Directo al grano sin comillas.`;
-        const reply = await this.metaProvider.generateReply(prompt, [], { rawPrompt: true });
-        if (reply && reply.length >= 10 && reply.length <= 150 && !daysRegex.test(reply)) {
-          return reply.trim();
-        }
-      } catch {}
-    } else if (this.externalProvider && this.externalProvider.isConfigured) {
-      try {
-        const prompt = `Genera un saludo matutino breve y alegre (1 línea) para WhatsApp. Emojis (☀️, ☕, 🚀). PROHIBIDO mencionar días de la semana ni fechas. Solo la frase de saludo, sin comillas.`;
-        const reply = await this.externalProvider.generateReply(prompt, [], { maxTokens: 80 });
-        if (reply && reply.length >= 10 && reply.length <= 150 && !daysRegex.test(reply)) {
-          return reply.trim();
-        }
-      } catch {}
-    }
+    const prompt =
+      this.promptConfigService?.get('utility_morning_greeting') ||
+      `Sos Mequetrefe 🐶, la mascota virtual del grupo. Escribí un saludo matutino de 1 línea, cálido y con toque cordobés, con algún emoji (☀️☕🧉). Podés pedir criollitos. PROHIBIDO mencionar días o fechas. Voseo, sin ¿ ni ¡, sin comillas.`;
 
+    const reply = await this.runUtilityTask(prompt, { maxTokens: 80, rawPrompt: true });
+    if (reply && reply.length >= 10 && reply.length <= 150 && !daysRegex.test(reply)) {
+      return reply.trim();
+    }
     return randomFallback;
   }
 
-  /**
-   * Genera un resumen corto y atractivo de 1 a 2 oraciones para una noticia tech usando Meta AI Bridge (o fallback)
-   */
   public async summarizeNewsArticle(title: string, link: string, snippet?: string): Promise<string> {
     const cleanSnippet = snippet ? snippet.replace(/\s+/g, ' ').trim().slice(0, 500) : '';
     const detailPart = cleanSnippet ? `\nDetalles del artículo: "${cleanSnippet}"` : '';
-    const prompt = `Resume en 1 o 2 oraciones breves, claras y atractivas en español para WhatsApp la siguiente noticia de tecnología:\nTítulo: ${title}${detailPart}\nEnlace: ${link}\nEntrega ÚNICAMENTE el resumen breve en texto plano, directo al grano, sin saludos ni introducciones ni comillas.`;
+    const template =
+      this.promptConfigService?.get('utility_news_summary') ||
+      `Resumí en 1 o 2 oraciones claras y atractivas, en español argentino, esta noticia de tecnología:\nTítulo: {title}{detailPart}\nEnlace: {link}\nEntregá ÚNICAMENTE el resumen en texto plano, sin saludos, introducciones ni comillas. No agregues datos que no estén en la noticia.`;
+    const prompt = template
+      .replace(/\{title\}/g, title)
+      .replace(/\{detailPart\}/g, detailPart)
+      .replace(/\{link\}/g, link);
 
-    // 1. Prioridad: Meta AI Bridge
-    if (this.metaProvider && this.metaProvider.isConfigured) {
-      try {
-        const reply = await this.metaProvider.generateReply(prompt, [], { rawPrompt: true });
-        if (reply && reply.trim().length > 15) {
-          return reply.trim();
-        }
-      } catch (err: any) {
-        console.warn(`⚠️ [AIService] Falló resumen con Meta AI Bridge: ${err?.message || err}. Intentando fallback.`);
-      }
+    const reply = await this.runUtilityTask(prompt, { maxTokens: 120, rawPrompt: true });
+    if (reply && reply.trim().length > 15) {
+      return reply.trim();
     }
 
-    // 2. Fallback: Proveedor externo si está disponible
-    if (this.externalProvider && this.externalProvider.isConfigured) {
-      try {
-        const reply = await this.externalProvider.generateReply(prompt, [], { maxTokens: 120 });
-        if (reply && reply.trim().length > 15) {
-          return reply.trim();
-        }
-      } catch {}
-    }
-
-    // 3. Fallback estático con snippet limpio o título
     if (cleanSnippet && cleanSnippet.length > 25) {
       return cleanSnippet.endsWith('.') ? cleanSnippet : `${cleanSnippet}...`;
     }

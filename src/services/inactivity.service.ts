@@ -3,14 +3,15 @@ import { StatisticsRepository } from '../database/repositories/statistics.reposi
 import { AIService } from './ai.service.js';
 
 export interface InactivityConfig {
-  thresholdMs: number;             // Silencio requerido: ~3.5 horas (3.5 * 3600 * 1000)
-  cooldownMs: number;              // Cooldown entre reactivaciones generales: ~8 horas
+  enabled?: boolean;
+  thresholdMs: number;             // Silencio requerido: ~6 horas (6 * 3600 * 1000)
+  cooldownMs: number;              // Cooldown entre reactivaciones generales: ~12 horas
   mentionTopActive: boolean;
   timezone?: string;
   inactiveDaysThreshold?: number;  // Días para considerar miembro ausente (por defecto 7)
-  maxGhostAlertsPerDay?: number;   // Máximo de avisos de ausentes por día (por defecto 4)
+  maxGhostAlertsPerDay?: number;   // Máximo de avisos de ausentes por día (por defecto 1)
   ghostAlertCooldownMs?: number;   // Separación mínima entre avisos de ausentes: 2 horas
-  interactionTargetJids?: string[];// JIDs específicos para picantear interacción (ej: Cristian)
+  interactionTargetJids?: string[];// JIDs específicos para picantear interacción
 }
 
 export interface InactivityResult {
@@ -35,11 +36,17 @@ export class InactivityService {
     private config: InactivityConfig
   ) {}
 
+  public setEnabled(enabled: boolean): void {
+    this.config.enabled = enabled;
+  }
+
   public async evaluateInactivityNudge(
     groupJid: string,
     botCleanJid: string,
     overrideDate?: Date
   ): Promise<InactivityResult | null> {
+    if (this.config.enabled === false) return null;
+
     const now = overrideDate || new Date();
     const nowMs = now.getTime();
 
@@ -187,7 +194,7 @@ export class InactivityService {
       targetUserJid = candidateJid;
       targetMention = {
         phone: candidateJid.split('@')[0],
-        name: stats?.userName || 'Cristian'
+        name: stats?.userName || 'alguien del grupo'
       };
     } else if (this.config.mentionTopActive) {
       const topUsers = this.statsRepo.getTopActiveUsers(groupJid, 10);

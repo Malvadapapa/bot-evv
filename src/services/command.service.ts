@@ -10,6 +10,8 @@ import type { HoroscopeService, ZodiacSignInfo } from './horoscope.service.js';
 import type { AIService } from './ai.service.js';
 import type { GuardrailsService } from './guardrails.service.js';
 import type { ReminderService } from './reminder.service.js';
+import type { MemoryRepository } from '../database/repositories/memory.repository.js';
+import type { MemoryConsolidatorService } from './memory-consolidator.service.js';
 import { getRandomFemaleAffirmation } from '../config/character.js';
 import { CURRENT_VERSION, buildUpdateBroadcastMessage } from '../config/changelog.js';
 import { getTodayCordoba } from '../utils/date.js';
@@ -33,9 +35,11 @@ export class CommandService {
     private newsService?: NewsService,
     private horoscopeService?: HoroscopeService,
     private aiService?: AIService,
-    private adminPhoneSuffix: string = '3811',
+    private adminPhoneSuffix: string = '',
     private guardrailsService?: GuardrailsService,
-    private reminderService?: ReminderService
+    private reminderService?: ReminderService,
+    private memoryRepo?: MemoryRepository,
+    private memoryConsolidator?: MemoryConsolidatorService
   ) {}
 
   public isCommand(text: string): boolean {
@@ -355,7 +359,8 @@ export class CommandService {
             '• */admin <tel>* → Designar un nuevo admin.',
             '• */admin quitar <tel>* → Revocar admin.',
             '• */admin listar* → Ver lista de administradores.',
-            '• */apodo <tel> <apodos>* → Asociar apodos para entromisión.',
+            '• */apodo <tel> <apodos>* → Asociar apodos para unificar identidad en Memoria/RAG.',
+            '• */memoria listar|borrar|consolidar* → Auditar y gestionar recuerdos del grupo.',
             '• */aprobar <id_solicitud>* → Aprobar ingreso a grupo.',
             '• */rechazar <id_solicitud>* → Rechazar ingreso y salir.',
             '• */backup* → Generar y exportar copia de seguridad.',
@@ -627,7 +632,7 @@ export class CommandService {
           if (!rawAliases) {
             return {
               handled: true,
-              replyText: '⚠️ Por favor indicá uno o más apodos separados por coma o espacio.\nEjemplo: */apodo 3517883811 batichica, negra, morocha*'
+              replyText: '⚠️ Por favor indicá uno o más apodos separados por coma o espacio.\nEjemplo: */apodo 5493510000000 belu, belula*'
             };
           }
 
@@ -644,22 +649,89 @@ export class CommandService {
           const cleanPhone = rawPhone.replace(/\D/g, '');
           return {
             handled: true,
-            replyText: `✅ ¡Listo! Se asociaron los siguientes apodos a +${cleanPhone}:\n• ${added.join(', ')}\n\n_Cuando alguien los mencione en el grupo, Mequetrefe se entrometerá etiquetándola 😉_`
+            replyText: `✅ ¡Listo! Se asociaron los siguientes apodos a +${cleanPhone}:\n• ${added.join(', ')}\n\n_Se usarán para unificar la identidad en la memoria y el RAG del grupo._`
           };
         }
 
         return {
           handled: true,
           replyText: [
-            '🏷️ *SISTEMA DE APODOS Y ENTROMISIÓN*',
+            '🏷️ *SISTEMA DE APODOS E IDENTIDAD (MEMORIA/RAG)*',
             '---------------------------------------',
             '• */apodo <tel> <apodos...>* → Asociar apodos a un número.',
-            '  _Ej: /apodo 3517883811 batichica, morocha, reina_',
+            '  _Ej: /apodo 5493510000000 belu, belula_',
             '• */apodo quitar <tel> <apodo>* → Quitar un apodo específico.',
             '• */apodo listar* → Ver todos los apodos registrados.',
             '---------------------------------------',
-            '💡 Cuando alguien use esa palabra en el grupo, el bot intervendrá con onda.'
+            '💡 Ayuda a que la memoria y el RAG reconozcan siempre a la misma persona.'
           ].join('\n')
+        };
+      }
+
+      case 'memoria':
+      case 'recuerdos': {
+        if (!this.checkAdminPermission(senderJid, senderName)) {
+          return { handled: true, replyText: '⛔ Este comando está reservado exclusivamente para administradores.' };
+        }
+        if (!this.memoryRepo) {
+          return { handled: true, replyText: '⚠️ El repositorio de memoria no está configurado.' };
+        }
+
+        const sub = args[0]?.toLowerCase();
+        if (sub === 'borrar' || sub === 'delete' || sub === 'del') {
+          const id = args[1]?.trim();
+          if (!id) {
+            return { handled: true, replyText: '⚠️ Uso: */memoria borrar <id>* (ej: `/memoria borrar mem_a1b2c3d4`)' };
+          }
+          const ok = this.memoryRepo.delete(id);
+          return {
+            handled: true,
+            replyText: ok
+              ? `🗑️ Recuerdo \`${id}\` eliminado correctamente.`
+              : `⚠️ No se encontró ningún recuerdo con ID \`${id}\`.`
+          };
+        }
+
+        if (sub === 'consolidar' || sub === 'sync') {
+          if (!this.memoryConsolidator) {
+            return { handled: true, replyText: '⚠️ El consolidador de memoria no está configurado.' };
+          }
+          try {
+            const targetGroup = groupJid.endsWith('@g.us') ? groupJid : args[1]?.trim() || '';
+            if (!targetGroup) {
+              return { handled: true, replyText: '⚠️ Ejecutalo dentro de un grupo o indicá el JID: `/memoria consolidar <groupJid>`.' };
+            }
+            const res = await this.memoryConsolidator.consolidateGroup(targetGroup, {
+              maxBatches: 3,
+              batchDelayMs: 2000
+            });
+            return {
+              handled: true,
+              replyText: `🧠 *Consolidación completada*\n• Lotes: ${res.batchesProcessed}\n• Mensajes leídos: ${res.messagesScanned}\n• Nuevos: ${res.inserted}\n• Fusionados: ${res.merged}\n• Filtrados por privacidad: ${res.rejectedSensitive}`
+            };
+          } catch (err: any) {
+            return { handled: true, replyText: `❌ Error consolidando memoria: ${err?.message || err}` };
+          }
+        }
+
+        const filterName = sub === 'listar' || sub === 'list' ? args.slice(1).join(' ').trim().toLowerCase() : args.join(' ').trim().toLowerCase();
+        const items = this.memoryRepo.getByGroup(groupJid);
+        const filtered = filterName
+          ? items.filter((m) => m.subjectName.toLowerCase().includes(filterName) || m.content.toLowerCase().includes(filterName))
+          : items;
+
+        if (filtered.length === 0) {
+          return { handled: true, replyText: '🧠 No hay recuerdos guardados que coincidan con la consulta.' };
+        }
+
+        const shown = filtered.slice(0, 20);
+        const lines = shown.map(
+          (m) => `• \`${m.id}\` *[${m.subjectName}]* (${m.kind}, imp ${m.importance}): ${m.content}`
+        );
+        const footer = filtered.length > shown.length ? `\n\n_...y ${filtered.length - shown.length} recuerdo(s) más._` : '';
+        return {
+          handled: true,
+          replyText: `🧠 *MEMORIA DEL GRUPO (${filtered.length})*\n---------------------------------------\n${lines.join('\n')}${footer}`
         };
       }
 
@@ -927,23 +999,28 @@ export class CommandService {
     }
   }
 
-  public checkAdminPermission(senderJid: string, senderName: string = ''): boolean {
+  public checkAdminPermission(senderJid: string, _senderName: string = ''): boolean {
     if (this.guardrailsService && this.guardrailsService.isAdmin(senderJid)) {
       return true;
     }
+    if (!this.adminPhoneSuffix || !this.adminPhoneSuffix.trim()) {
+      return false;
+    }
     const senderPhone = senderJid.replace(/@.*$/, '');
     const adminTokens = this.adminPhoneSuffix
-      ? this.adminPhoneSuffix.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean)
-      : ['3811', '266180782755958'];
+      .split(',')
+      .map((t) => t.trim().toLowerCase())
+      .filter(Boolean);
 
-    return (
-      adminTokens.some(
-        (token) =>
-          senderPhone.endsWith(token) ||
-          senderPhone === token ||
-          senderJid.toLowerCase().includes(token)
-      ) ||
-      (senderName.toLowerCase() === 'cristian' && senderJid.includes('lid'))
+    if (adminTokens.length === 0) {
+      return false;
+    }
+
+    return adminTokens.some(
+      (token) =>
+        senderPhone.endsWith(token) ||
+        senderPhone === token ||
+        senderJid.toLowerCase().includes(token)
     );
   }
 }

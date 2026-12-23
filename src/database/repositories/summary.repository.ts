@@ -42,21 +42,21 @@ export class SummaryRepository {
     );
   }
 
-  public resetCheckpoint(groupJid: string, newCycleDate: string): void {
+  public resetCheckpoint(groupJid: string, newCycleDate: string, startTimestamp: number = 0): void {
     const stmt = this.db.sqlite.prepare(`
       INSERT OR REPLACE INTO summary_checkpoints (
         group_jid, cycle_date, accumulated_summary, last_message_id, last_message_timestamp, updated_at
-      ) VALUES (?, ?, NULL, NULL, 0, ?)
+      ) VALUES (?, ?, NULL, NULL, ?, ?)
     `);
-    stmt.run(groupJid, newCycleDate, Date.now());
+    stmt.run(groupJid, newCycleDate, startTimestamp, Date.now());
   }
 
-  public resetAllForNewDay(newCycleDate: string): void {
+  public resetAllForNewDay(newCycleDate: string, startTimestamp: number = 0): void {
     const stmt = this.db.sqlite.prepare(`
       UPDATE summary_checkpoints
-      SET cycle_date = ?, accumulated_summary = NULL, last_message_id = NULL, last_message_timestamp = 0, updated_at = ?
+      SET cycle_date = ?, accumulated_summary = NULL, last_message_id = NULL, last_message_timestamp = ?, updated_at = ?
       WHERE cycle_date != ?
     `);
-    stmt.run(newCycleDate, Date.now(), newCycleDate);
+    stmt.run(newCycleDate, startTimestamp, Date.now(), newCycleDate);
   }
 }

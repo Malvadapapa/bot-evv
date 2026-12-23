@@ -7,6 +7,19 @@ import { AIService } from './ai.service.js';
 import { JobExecutionRepository } from '../database/repositories/job-execution.repository.js';
 import { getTodayCordoba } from '../utils/date.js';
 import type { ReminderService } from './reminder.service.js';
+import type { HolidayService } from './holiday.service.js';
+import type { MemoryConsolidatorService } from './memory-consolidator.service.js';
+import type { GuardrailsService } from './guardrails.service.js';
+
+export interface SchedulerOptions {
+  morningNewsEnabled?: boolean;
+  inactivityEnabled?: boolean;
+  idleProcessingEnabled?: boolean;
+  summaryIdleMinutes?: number;
+  ragIdleMinutes?: number;
+  summaryIdleCooldownMs?: number;
+  ragIdleCooldownMs?: number;
+}
 
 export interface SchedulerTargetAdapter {
   sendMessage(groupJid: string, text: string, options?: { mentions?: string[] }): Promise<void>;
@@ -21,6 +34,9 @@ export interface SchedulerTargetAdapter {
 export class SchedulerService {
   private timer: NodeJS.Timeout | null = null;
   private isRunning: boolean = false;
+  private isIdleWorkerRunning: boolean = false;
+  private lastIdleSummaryByGroup = new Map<string, number>();
+  private lastIdleRagByGroup = new Map<string, number>();
   private reminderTimer: NodeJS.Timeout | null = null;
 
   constructor(
@@ -33,8 +49,109 @@ export class SchedulerService {
     private jobExecutionRepo: JobExecutionRepository,
     private adapter: SchedulerTargetAdapter,
     private timezone: string = 'America/Argentina/Cordoba',
-    private reminderService?: ReminderService
+    private reminderService?: ReminderService,
+    private holidayService?: HolidayService,
+    private memoryConsolidator?: MemoryConsolidatorService,
+    private guardrailsService?: GuardrailsService,
+    private options: SchedulerOptions = {}
   ) {}
+
+  public updateOptions(patch: Partial<SchedulerOptions>): void {
+    if (typeof patch.morningNewsEnabled === 'boolean') {
+      this.options.morningNewsEnabled = patch.morningNewsEnabled;
+    }
+    if (typeof patch.inactivityEnabled === 'boolean') {
+      this.options.inactivityEnabled = patch.inactivityEnabled;
+    }
+    if (typeof patch.idleProcessingEnabled === 'boolean') {
+      this.options.idleProcessingEnabled = patch.idleProcessingEnabled;
+    }
+    if (typeof patch.summaryIdleMinutes === 'number' && patch.summaryIdleMinutes >= 1) {
+      this.options.summaryIdleMinutes = patch.summaryIdleMinutes;
+    }
+    if (typeof patch.ragIdleMinutes === 'number' && patch.ragIdleMinutes >= 1) {
+      this.options.ragIdleMinutes = patch.ragIdleMinutes;
+    }
+    if (typeof patch.summaryIdleCooldownMs === 'number' && patch.summaryIdleCooldownMs >= 0) {
+      this.options.summaryIdleCooldownMs = patch.summaryIdleCooldownMs;
+    }
+    if (typeof patch.ragIdleCooldownMs === 'number' && patch.ragIdleCooldownMs >= 0) {
+      this.options.ragIdleCooldownMs = patch.ragIdleCooldownMs;
+    }
+  }
+
+  /**
+   * Background Idle Worker: processes AT MOST 1 lightweight summary chunk or 1 RAG micro-batch
+   * while a group is silent and Groq's circuit breaker is closed. Never blocks reminders.
+   */
+  public async runIdleBackgroundStep(overrideDate?: Date): Promise<'summary' | 'rag' | 'skipped'> {
+    if (this.isIdleWorkerRunning) return 'skipped';
+    if (this.options.idleProcessingEnabled === false) return 'skipped';
+    if (this.aiService.isGroqCircuitOpen) return 'skipped';
+    if (typeof this.summaryService.getLastHumanMessageTimestamp !== 'function') return 'skipped';
+
+    this.isIdleWorkerRunning = true;
+    try {
+      const now = overrideDate || new Date();
+      const nowMs = now.getTime();
+      const targetGroups = this.getTargetGroups();
+      if (targetGroups.length === 0) return 'skipped';
+
+      const botJid = this.adapter.getBotCleanJid();
+      const summaryIdleMs = (this.options.summaryIdleMinutes ?? 10) * 60_000;
+      const ragIdleMs = (this.options.ragIdleMinutes ?? 15) * 60_000;
+      const summaryCooldownMs = this.options.summaryIdleCooldownMs ?? 5 * 60_000;
+      const ragCooldownMs = this.options.ragIdleCooldownMs ?? 15 * 60_000;
+
+      for (const groupJid of targetGroups) {
+        const lastHumanTs = this.summaryService.getLastHumanMessageTimestamp(groupJid, botJid);
+        if (!lastHumanTs || nowMs - lastHumanTs < summaryIdleMs) continue;
+
+        // Priority 1: Pre-summarize pending messages of today in silence (1 chunk max)
+        const lastSummaryAttempt = this.lastIdleSummaryByGroup.get(groupJid) || 0;
+        if (nowMs - lastSummaryAttempt >= summaryCooldownMs) {
+          const stats = this.summaryService.getPendingSummaryStats(groupJid, now, botJid);
+          const staleSummaryWindow = nowMs - stats.lastCheckpointUpdatedAt >= 45 * 60_000;
+          if (stats.eligibleCount >= 20 || (stats.eligibleCount >= 8 && staleSummaryWindow)) {
+            this.lastIdleSummaryByGroup.set(groupJid, nowMs);
+            console.log(
+              `🤫 [IdleWorker] Pre-resumiendo 1 tramo en silencio para ${groupJid} (${stats.eligibleCount} msgs pendientes)...`
+            );
+            await this.summaryService.processPendingChunks(groupJid, {
+              maxChunks: 1,
+              botCleanJid: botJid,
+              now,
+              chunkDelayMs: 0
+            });
+            return 'summary';
+          }
+        }
+
+        // Priority 2: Micro-consolidate RAG memory in silence (1 budget chunk max)
+        if (this.memoryConsolidator && nowMs - lastHumanTs >= ragIdleMs) {
+          const lastRagAttempt = this.lastIdleRagByGroup.get(groupJid) || 0;
+          if (nowMs - lastRagAttempt >= ragCooldownMs) {
+            const pendingRag = this.memoryConsolidator.getPendingMessageCount(groupJid, botJid);
+            if (pendingRag >= 30) {
+              this.lastIdleRagByGroup.set(groupJid, nowMs);
+              console.log(
+                `🧠 [IdleWorker] Micro-consolidando RAG en silencio para ${groupJid} (${pendingRag} msgs pendientes)...`
+              );
+              await this.memoryConsolidator.consolidateSingleIdleBatch(groupJid, botJid);
+              return 'rag';
+            }
+          }
+        }
+      }
+
+      return 'skipped';
+    } catch (err: any) {
+      console.warn('⚠️ [IdleWorker] Error en ciclo silencioso:', err?.message || err);
+      return 'skipped';
+    } finally {
+      this.isIdleWorkerRunning = false;
+    }
+  }
 
   public getTargetGroups(): string[] {
     if (this.adapter.getTargetGroupJids) {
@@ -108,6 +225,7 @@ export class SchedulerService {
           }
         }
       }
+      // 5. (not in checkDueReminders)
     } catch (err: any) {
       console.error('❌ [Scheduler] Error en checkDueReminders:', err?.message || err);
     }
@@ -148,9 +266,37 @@ export class SchedulerService {
         }
       }
 
+      // 1b. Consolidación Nocturna de Memoria (Ventana 03:30 a 05:00)
+      const [hourStr, minStr] = timeStr.split(':');
+      const hour = parseInt(hourStr, 10);
+      const min = parseInt(minStr, 10);
+      const totalMinutes = hour * 60 + min;
+      const isNightlyMemoryWindow = totalMinutes >= 3 * 60 + 30 && totalMinutes <= 5 * 60;
+
+      if (this.memoryConsolidator && isNightlyMemoryWindow) {
+        const botJid = this.adapter.getBotCleanJid();
+        for (const targetGroupJid of targetGroups) {
+          const memJobKey = `nightly_memory_consolidation:${targetGroupJid}:${today}`;
+          if (!this.jobExecutionRepo.isJobExecuted(memJobKey)) {
+            try {
+              console.log(`🧠 [Scheduler] Iniciando consolidación nocturna de memoria para ${targetGroupJid} (${today})...`);
+              const stats = await this.memoryConsolidator.consolidateGroup(targetGroupJid, {
+                botCleanJid: botJid
+              });
+              this.jobExecutionRepo.recordJobExecution(memJobKey, targetGroupJid);
+              console.log(
+                `✅ [Scheduler] Memoria consolidada en ${targetGroupJid}: +${stats.inserted} nuevos, ${stats.merged} fusionados, ${stats.rejectedSensitive} filtrados por privacidad.`
+              );
+            } catch (memErr: any) {
+              console.error(`❌ [Scheduler] Error en consolidación nocturna para ${targetGroupJid}:`, memErr?.message || memErr);
+            }
+          }
+        }
+      }
+
       // 2. Mensaje Diario Matutino (Ventana 08:00 a 11:59) con tolerancia e idempotencia por grupo
-      const hour = parseInt(timeStr.split(':')[0], 10);
       const isMorningWindow = hour >= 8 && hour < 12;
+      const sendMorningNews = this.options.morningNewsEnabled === true;
 
       if (isMorningWindow) {
         let morningNews: import('./news.service.js').TechNewsItem[] | undefined;
@@ -159,7 +305,7 @@ export class SchedulerService {
           if (!this.jobExecutionRepo.isJobExecuted(jobKey)) {
             try {
               console.log(`☀️ [Scheduler] Generando mensaje matutino para ${targetGroupJid} (${today})...`);
-              if (!morningNews) {
+              if (sendMorningNews && !morningNews) {
                 morningNews = await this.newsService.getLatestUnpublishedNews(3);
               }
               await this.sendMorningBriefing(targetGroupJid, false, jobKey, now, morningNews);
@@ -205,9 +351,31 @@ export class SchedulerService {
         }
       }
 
+      // 3b. Saludos Festivos Nocturnos (24 de diciembre y 31 de diciembre, 20:00 a 22:59)
+      if (this.holidayService && hour >= 20 && hour < 23) {
+        for (const targetGroupJid of targetGroups) {
+          try {
+            const holidayMsg = await this.holidayService.getEveningHolidayMessage(targetGroupJid, now);
+            if (holidayMsg) {
+              console.log(`🎉 [Scheduler] Enviando saludo festivo (${holidayMsg.holidayKey}) para ${targetGroupJid}...`);
+              await this.adapter.sendMessage(targetGroupJid, holidayMsg.text);
+              if (targetGroups.length > 1) {
+                await new Promise((resolve) => setTimeout(resolve, 1500));
+              }
+            }
+          } catch (holErr: any) {
+            const errMsg = holErr?.message || String(holErr);
+            console.error(`❌ [Scheduler] Error enviando saludo festivo a ${targetGroupJid}:`, errMsg);
+            if (errMsg.includes('forbidden') || errMsg.includes('403')) {
+              this.adapter.deauthorizeGroup?.(targetGroupJid);
+            }
+          }
+        }
+      }
+
       // 4. Verificación de Inactividad (cada 30 minutos)
       const minute = now.getMinutes();
-      if (minute === 0 || minute === 30) {
+      if (this.options.inactivityEnabled !== false && (minute === 0 || minute === 30)) {
         const botJid = this.adapter.getBotCleanJid();
         for (const targetGroupJid of targetGroups) {
           try {
@@ -235,6 +403,9 @@ export class SchedulerService {
           }
         }
       }
+
+      // 5. Idle background pre-summary / micro-RAG (non-blocking, max 1 chunk per cycle)
+      void this.runIdleBackgroundStep(now).catch(() => {});
 
     } catch (err: any) {
       console.error(`❌ [SchedulerService] Error en tick:`, err?.message || err);
@@ -293,9 +464,19 @@ export class SchedulerService {
       }
     }
 
+    const morningHolidayNote = this.holidayService?.getMorningHolidayNote(now) || null;
+    if (morningHolidayNote) {
+      greetingSections.push('');
+      greetingSections.push(morningHolidayNote);
+    }
+
+    const sendMorningNews = isTest || this.options.morningNewsEnabled === true;
+
     greetingSections.push('');
     greetingSections.push(
-      '💪 ¡Que tengan un excelente día! Recuerden que pueden pedir /resumen o consultar /ayuda en cualquier momento.\n\nLes dejo algunas noticias =)'
+      sendMorningNews
+        ? '💪 ¡Que tengan un excelente día! Recuerden que pueden pedir /resumen o consultar /ayuda en cualquier momento.\n\nLes dejo algunas noticias =)'
+        : '💪 ¡Que tengan un excelente día! Si quieren noticias tech tiren /noticias, o /resumen y /ayuda cuando necesiten.'
     );
 
     const mainGreetingMessage = greetingSections.join('\n');
@@ -303,22 +484,26 @@ export class SchedulerService {
       mentions: mentions.length > 0 ? mentions : undefined
     });
 
-    // 5. Obtener 3 noticias (prefetched o inéditas de las fuentes disponibles)
-    try {
-      const newsItems =
-        prefetchedNews && prefetchedNews.length > 0
-          ? prefetchedNews
-          : await this.newsService.getLatestUnpublishedNews(3);
+    // Registrar que el bot ya saludó hoy para que el router semántico no repita el saludo
+    this.guardrailsService?.markGreetedToday(targetJid, now);
 
-      // Despacho secuencial en mensajes separados con un pequeño intervalo
-      const messageDelayMs = isTest ? 300 : 1200;
-      for (const item of newsItems) {
-        await new Promise((resolve) => setTimeout(resolve, messageDelayMs));
-        const singleNewsMessage = this.newsService.formatSingleNewsItem(item);
-        await this.adapter.sendMessage(targetJid, singleNewsMessage);
+    // 5. Despacho de noticias solo si está habilitado en configuración o es test manual
+    if (sendMorningNews) {
+      try {
+        const newsItems =
+          prefetchedNews && prefetchedNews.length > 0
+            ? prefetchedNews
+            : await this.newsService.getLatestUnpublishedNews(3);
+
+        const messageDelayMs = isTest ? 300 : 1200;
+        for (const item of newsItems) {
+          await new Promise((resolve) => setTimeout(resolve, messageDelayMs));
+          const singleNewsMessage = this.newsService.formatSingleNewsItem(item);
+          await this.adapter.sendMessage(targetJid, singleNewsMessage);
+        }
+      } catch (newsErr: any) {
+        console.warn(`⚠️ [Scheduler] Error enviando noticias a ${targetJid}:`, newsErr?.message || newsErr);
       }
-    } catch (newsErr: any) {
-      console.warn(`⚠️ [Scheduler] Error enviando noticias a ${targetJid}:`, newsErr?.message || newsErr);
     }
 
     // Registrar idempotencia si es la ejecución programada de las 08:00

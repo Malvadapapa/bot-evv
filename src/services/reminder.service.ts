@@ -31,7 +31,6 @@ export class ReminderService {
   public isBotJid(jid: string): boolean {
     if (!jid) return false;
     const clean = jid.toLowerCase();
-    if (clean.includes('143839226503193')) return true; // WhatsApp LID de Mequetrefe
     return this.botJids.some((b) => b && clean.includes(b.toLowerCase()));
   }
 

@@ -4,6 +4,25 @@ Todas las novedades, mejoras y correcciones del bot de WhatsApp para grupos.
 
 ---
 
+## [v2.0.0] - 2026-12-23
+### ✨ Novedades y Mejoras
+- **Dashboard web accesible con sidebar lateral de 6 vistas (`/`, `/status`, `/qr`):** Servidor HTTP nativo protegido por `DASHBOARD_TOKEN` (`crypto.timingSafeEqual`, cookie `HttpOnly; SameSite=Strict`, rate-limit) con QR SVG en vivo, selector dinámico de modelos (`ModelCatalogService`), observabilidad/telemetría IA (`ai_telemetry_logs`), editor **Master-Detail** de los 11 prompts del sistema/utilidades (con auto-guardado y restablecer uno/todos), CRUD de cumpleaños, apodos y recuerdos RAG, y notificaciones toast flotantes.
+- **Reconexión robusta y recuperación ante `401 LOGGED_OUT`:** `ReconnectController` con backoff exponencial (`2s → 5s → 15s → 30s → 60s`), mutex anti-duplicación, limpieza de listeners y reseteo automático único de credenciales revocadas para volver a emitir QR.
+- **Nueva cadena IA con costos controlados (Groq → Gemini → Meta AI utilidades):** Groq (`qwen/qwen3.8-27b`) como primario gratuito con reintento transitorio y circuit breaker hacia Gemini (`gemini-3.1-flash-lite`), **topes diarios independientes** (`GROQ_DAILY_MAX_CALLS`, `GEMINI_DAILY_MAX_CALLS`, `GEMINI_EMBED_DAILY_MAX_CALLS`), y auto-split en Groq ante errores `413` / TPM antes de gastar Gemini. Meta AI queda reservado opcionalmente a utilidades cortas.
+- **Ventana conversacional real y formato limpio:** Elevada a 20 mensajes configurables (`CONTEXT_WINDOW_MESSAGES`), formateados con `[HH:mm] Nombre (respondiendo a X): contenido`, etiquetas explícitas `[envió sticker/imagen/audio/video/documento]` y sin duplicar el mensaje actual.
+- **Router semántico con debounce e intent `support`:** Buffer de 5s (`maxWait 15s`, cancelable ante `@Bot` o `/`) que evalúa 5 intents (`greeting`, `congrats`, `support`, `topic_hook`, `banter`), con silencio nocturno espontáneo (`01:00–08:00`), cooldowns diferenciados y soporte de `[SILENCIO]`.
+- **Memoria RAG dual sin pérdida de contexto:** Tablas `memory_items` (columnas `local_embedding_json` y `embedding_json`) + `memory_fts` (`unicode61 remove_diacritics 2`), modos alternables (`local` 256d gratis / `gemini` / `fts_only`) con fallback transparente y sincronización (`POST /api/memories/sync-embeddings`), filtro estricto de privacidad, deduplicación por coseno (`> 0.82`), cooldown de `72h`, scripts `backfill:memories` / `seed:memories` y comandos admin `/memoria listar|borrar|consolidar`.
+- **`/resumen` reparado por tramos + Idle Worker en silencio:** Nuevo `message-chunker.ts` (`35 msgs / 5500 chars`, truncado `320` chars, filtrado de bot/comandos/media), fix de inicio del día Córdoba en checkpoints, guardado tras cada tramo, y worker no bloqueante (`IDLE_PROCESSING_ENABLED=true`) que pre-resume y micro-consolida RAG cuando el grupo está en silencio.
+- **Personalidad Mequetrefe, fiestas y mañana limpia:** Ficha cordobesa de mascota virtual con `[HORA ACTUAL]` (hora de Córdoba), saludos especiales el `24/12` y `31/12` + 6 notas matutinas en fechas clave, saludo de las 08:00 sin noticias automáticas (siguen con `/noticias`), `InactivityService` suavizado y 50 frases renovadas de `/horoscopo` con rotación shuffle-bag.
+
+### 🔧 Correcciones
+- Eliminada escalación de privilegios por `pushName === 'cristian'` en `CommandService.checkAdminPermission` y removidos teléfonos/LIDs personales hardcodeados del código.
+- Corregido bug en `src/index.ts` donde `ADMIN_PHONE_SUFFIX` se incluía dentro de `botJids` de `ReminderService`.
+- Corregido bug en `SummaryService` donde `lastMessageTimestamp` arrancaba en `0` mezclando historial viejo en el primer `/resumen` del día.
+- Declarados `@hapi/boom` y `qrcode` en `package.json`, sincronizado `.env.example` y eliminado código legacy sin uso (`ai-orchestrator.ts` y `bot-engine.ts`).
+
+---
+
 ## [v1.2.8] - 2026-10-17
 ### ✨ Novedades y Mejoras
 - **Auto-desautorización en tiempo real:** Cuando el bot es removido o expulsado de un grupo de WhatsApp (`group-participants.update` con acción `remove`), el grupo es eliminado inmediatamente de la base de datos de grupos autorizados (`authorized_groups`), evitando cualquier intento posterior de interactuar con dicho grupo.

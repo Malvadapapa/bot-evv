@@ -12,23 +12,41 @@ export interface ReleaseNote {
 }
 
 export const CURRENT_VERSION: ReleaseNote = {
-  version: '1.2.8',
-  date: '17/10/2026',
-  title: 'Auto-purga de grupos eliminados, sincronización al inicio y gestión de autorización',
+  version: '2.0.0',
+  date: '23/12/2026',
+  title: 'Rediseño v2: Dashboard Sidebar, Groq+Gemini con topes, RAG Dual, /resumen por tramos y Mequetrefe',
   broadcast: false,
   highlights: [
-    'Auto-desautorización en tiempo real: Si el bot es eliminado de un grupo de WhatsApp, se desautoriza y elimina automáticamente de la base de datos',
-    'Reconciliación automática al iniciar: Al conectarse, sincroniza los grupos autorizados en SQLite con los grupos reales de WhatsApp mediante sock.groupFetchAllParticipating(), purgando grupos huérfanos',
-    'Auto-purga proactiva en Scheduler: Detección de errores "forbidden" (403) durante el envío de avisos matutinos o recordatorios, desautorizando de inmediato grupos inaccesibles',
-    'Comandos de administración para grupos: Nuevos subcomandos /admin grupos (lista grupos autorizados e IDs) y /admin desautorizar <JID> para control manual'
+    'Dashboard web accesible con sidebar lateral de 6 vistas (/, /status, /qr) protegido por DASHBOARD_TOKEN: QR SVG en vivo, selector dinámico de modelos, observabilidad IA, 11 prompts editables (Master-Detail con auto-guardado y restablecer) y CRUD de cumpleaños, apodos y recuerdos RAG',
+    'Nueva cadena IA con costos controlados: Groq (qwen/qwen3.8-27b) primario con fallback automático y circuit breaker a Gemini (gemini-3.1-flash-lite), topes diarios independientes (Groq, Gemini Chat y Gemini Embeddings) y auto-split ante HTTP 413/TPM',
+    'RAG dual en SQLite sin pérdida de contexto (memory_items + FTS5 + vectores local 256d gratis y gemini alternables + sincronización), consolidación incremental nocturna y en silencio, filtro estricto de privacidad y cooldown anti-repetición de 72h',
+    '/resumen reparado por tramos con presupuesto de tokens (35 msgs / 5500 chars), fix del inicio del día Córdoba y guardado de checkpoint tras cada fragmento, más Idle Worker en momentos de silencio (IDLE_PROCESSING_ENABLED)',
+    'Router semántico con debounce de ráfagas (5s), 5 intents válidos (greeting, congrats, support, topic_hook, banter), silencio nocturno espontáneo (01:00–08:00) y protocolo [SILENCIO]',
+    'Nueva personalidad de mascota virtual cordobesa con inyección de [HORA ACTUAL], saludos festivos 24/12 y 31/12 + 6 notas matutinas, saludo de las 08:00 sin noticias automáticas (siguen con /noticias) y 50 frases renovadas de /horoscopo con rotación shuffle-bag'
   ],
   fixes: [
-    'Eliminación de errores 403 Forbidden repetitivos en los logs de PM2 al intentar enviar mensajes a grupos donde el bot ya no estaba presente',
-    'Prevención de fugas de base de datos manteniendo el registro limpio únicamente con grupos activos'
+    'Corregida vulnerabilidad de permisos admin por pushName y eliminados LIDs/teléfonos personales hardcodeados del repositorio',
+    'Corregido bug donde ADMIN_PHONE_SUFFIX se pasaba como JID del bot en ReminderService y el bug de /resumen que traía mensajes desde timestamp 0',
+    'Recuperación automática de QR cuando WhatsApp devuelve LOGGED_OUT (401), reconexión con backoff exponencial (2s → 60s), declaración de @hapi/boom y qrcode en package.json y limpieza de código legacy'
   ]
 };
 
 export const CHANGELOG_HISTORY: ReleaseNote[] = [
+  {
+    version: '1.2.8',
+    date: '17/10/2026',
+    title: 'Auto-purga de grupos eliminados, sincronización al inicio y gestión de autorización',
+    highlights: [
+      'Auto-desautorización en tiempo real: Si el bot es eliminado de un grupo de WhatsApp, se desautoriza y elimina automáticamente de la base de datos',
+      'Reconciliación automática al iniciar: Al conectarse, sincroniza los grupos autorizados en SQLite con los grupos reales de WhatsApp mediante sock.groupFetchAllParticipating(), purgando grupos huérfanos',
+      'Auto-purga proactiva en Scheduler: Detección de errores "forbidden" (403) durante el envío de avisos matutinos o recordatorios, desautorizando de inmediato grupos inaccesibles',
+      'Comandos de administración para grupos: Nuevos subcomandos /admin grupos (lista grupos autorizados e IDs) y /admin desautorizar <JID> para control manual'
+    ],
+    fixes: [
+      'Eliminación de errores 403 Forbidden repetitivos en los logs de PM2 al intentar enviar mensajes a grupos donde el bot ya no estaba presente',
+      'Prevención de fugas de base de datos manteniendo el registro limpio únicamente con grupos activos'
+    ]
+  },
   {
     version: '1.2.7',
     date: '17/10/2026',

@@ -61,3 +61,18 @@ export function formatDateTimeCordoba(timestampMs: number): string {
     hour12: false
   }).format(new Date(timestampMs));
 }
+
+/**
+ * Obtiene el timestamp (ms) de las 00:00:00 del día actual en Córdoba (-03:00).
+ */
+export function getStartOfTodayCordobaMs(date: Date = new Date()): number {
+  const dateStr = getTodayCordoba(date);
+  return new Date(`${dateStr}T00:00:00-03:00`).getTime();
+}
+
+/**
+ * Devuelve la hora actual legible en Córdoba para inyectar en el prompt del sistema.
+ */
+export function getCurrentTimeCordobaLabel(date: Date = new Date()): string {
+  return `${formatTimeCordoba(date.getTime())} (hora de Córdoba)`;
+}

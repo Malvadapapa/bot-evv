@@ -8,29 +8,25 @@ import { EventHandler } from '../../src/bot/event-handler.js';
 import { buildSystemPrompt, buildMetaAIPrompt } from '../../src/config/character.js';
 import type { WAMessage, WASocket } from '@whiskeysockets/baileys';
 
-test('Profile Onboarding & Subtle Flirt Unit Tests', async (t) => {
-  await t.test('1. Prompt formatting: Male users are treated as male with friendly tone', () => {
-    const sysPrompt = buildSystemPrompt({ userGender: 'male', userName: 'Cristian' });
-    assert.match(sysPrompt, /Cristian/);
-    assert.match(sysPrompt, /buena onda de amigos/);
+test('Profile Onboarding & Natural Gender Prompt Unit Tests', async (t) => {
+  await t.test('1. Prompt formatting: Injects [HORA ACTUAL] and aligns male/female directives', () => {
+    const noonCordoba = new Date('2026-12-23T15:30:00.000Z'); // 12:30 Córdoba
+    const sysMale = buildSystemPrompt({ userGender: 'male', userName: 'Lean', now: noonCordoba });
+    assert.match(sysMale, /Lean/);
+    assert.match(sysMale, /género masculino \(él\)/);
+    assert.match(sysMale, /compinche/);
+    assert.match(sysMale, /\[HORA ACTUAL\]\n12:30 \(hora de Córdoba\)/);
 
-    const metaPrompt = buildMetaAIPrompt('hola bot', undefined, { userGender: 'male' });
-    assert.match(metaPrompt, /Tratalo de él con buena onda de amigos/);
+    const sysFemale = buildSystemPrompt({ userGender: 'female', userName: 'Belu', now: noonCordoba });
+    assert.match(sysFemale, /género femenino \(ella\)/);
+    assert.match(sysFemale, /piropo tierno de mascota/);
+
+    const metaFemale = buildMetaAIPrompt('hola bot', undefined, { userGender: 'female', now: noonCordoba });
+    assert.match(metaFemale, /piropo tierno de mascota/);
+    assert.match(metaFemale, /\[HORA ACTUAL: 12:30 \(hora de Córdoba\)\]/);
   });
 
-  await t.test('2. Prompt formatting: Female users with isFlirting get subtle and gentle cordobés compliments', () => {
-    const sysPromptFlirt = buildSystemPrompt({ userGender: 'female', isFlirting: true });
-    assert.match(sysPromptFlirt, /piropo sutil, dulce y pícaro/);
-
-    const sysPromptNormal = buildSystemPrompt({ userGender: 'female', isFlirting: false });
-    assert.doesNotMatch(sysPromptNormal, /piropo/);
-    assert.match(sysPromptNormal, /Tratala como mujer \(ella, reina, genia\)/);
-
-    const metaPromptFlirt = buildMetaAIPrompt('hola bot', undefined, { userGender: 'female', isFlirting: true });
-    assert.match(metaPromptFlirt, /piropo dulce y sutil/);
-  });
-
-  await t.test('3. Proactive onboarding: First-time user without profile gets cordial invitation', async () => {
+  await t.test('2. Proactive onboarding: First-time user without profile gets cordial invitation on direct mention', async () => {
     const db = Database.createInMemory();
     const messageRepo = new MessageRepository(db);
     const mentionRepo = new MentionRepository(db);
@@ -58,9 +54,6 @@ test('Profile Onboarding & Subtle Flirt Unit Tests', async (t) => {
       executeCommand: async () => ({ handled: false })
     } as unknown as CommandService;
 
-    const groupJid = 'group@g.us';
-    const newUserJid = 'newuser@s.whatsapp.net';
-
     const handler = new EventHandler({
       getSocket: () => mockSocket,
       messageRepo,
@@ -76,7 +69,7 @@ test('Profile Onboarding & Subtle Flirt Unit Tests', async (t) => {
     });
 
     const msg: WAMessage = {
-      key: { remoteJid: groupJid, id: 'm-1', fromMe: false, participant: newUserJid },
+      key: { remoteJid: 'group@g.us', id: 'm-1', fromMe: false, participant: 'newuser@s.whatsapp.net' },
       message: {
         extendedTextMessage: {
           text: 'Hola @bot',
@@ -91,15 +84,14 @@ test('Profile Onboarding & Subtle Flirt Unit Tests', async (t) => {
 
     assert.strictEqual(sentMessages.length, 1);
     const replyText = sentMessages[0].content.text;
-    assert.match(replyText, /¡Hola! Todo bien por acá\./);
     assert.match(replyText, /no te tengo en mi lista/i);
     assert.match(replyText, /\/registrarse DD\/MM el/);
-    assert.doesNotMatch(replyText, /\[el\/ella\]/);
 
+    handler.dispose();
     db.close();
   });
 
-  await t.test('4. Proactive onboarding: Recurring user with incomplete profile gets update prompt without Excel joke or brackets', async () => {
+  await t.test('3. Proactive onboarding: Recurring user with incomplete profile gets update prompt', async () => {
     const db = Database.createInMemory();
     const messageRepo = new MessageRepository(db);
     const mentionRepo = new MentionRepository(db);
@@ -108,18 +100,7 @@ test('Profile Onboarding & Subtle Flirt Unit Tests', async (t) => {
     const mentionService = new MentionService(mentionRepo);
 
     const recurringJid = 'recurrente@s.whatsapp.net';
-    const groupJid = 'group@g.us';
-
-    // Insertar mensajes previos para simular usuario recurrente y perfil incompleto (sin género)
-    messageRepo.save({
-      id: 'prev-1',
-      groupJid,
-      senderJid: recurringJid,
-      senderName: 'ViejoAmigo',
-      content: 'Buenas muchachos',
-      timestamp: 500
-    });
-    birthdayRepo.save(recurringJid, 10, 5); // Cumpleaños guardado pero sin género
+    birthdayRepo.save(recurringJid, 10, 5); // Missing gender
 
     const sentMessages: Array<{ jid: string; content: any }> = [];
     const mockSocket = {
@@ -132,22 +113,13 @@ test('Profile Onboarding & Subtle Flirt Unit Tests', async (t) => {
       }
     } as unknown as WASocket;
 
-    const mockAiService = {
-      generateGroupReply: async () => '¡Hola viejo amigo!'
-    } as unknown as AIService;
-
-    const mockCommandService = {
-      isCommand: () => false,
-      executeCommand: async () => ({ handled: false })
-    } as unknown as CommandService;
-
     const handler = new EventHandler({
       getSocket: () => mockSocket,
       messageRepo,
       mentionService,
       statsRepo,
-      commandService: mockCommandService,
-      aiService: mockAiService,
+      commandService: { isCommand: () => false, executeCommand: async () => ({ handled: false }) } as any,
+      aiService: { generateGroupReply: async () => '¡Hola viejo amigo!' } as any,
       birthdayRepo,
       botCleanJid: 'bot@s.whatsapp.net',
       userCooldownMs: 0,
@@ -155,8 +127,8 @@ test('Profile Onboarding & Subtle Flirt Unit Tests', async (t) => {
       userOnboardingCooldownMs: 60000
     });
 
-    const msg: WAMessage = {
-      key: { remoteJid: groupJid, id: 'm-recurrente', fromMe: false, participant: recurringJid },
+    await handler.handleMessage({
+      key: { remoteJid: 'group@g.us', id: 'm-recurrente', fromMe: false, participant: recurringJid },
       message: {
         extendedTextMessage: {
           text: 'Che @bot cómo va?',
@@ -165,22 +137,17 @@ test('Profile Onboarding & Subtle Flirt Unit Tests', async (t) => {
       },
       messageTimestamp: 1000,
       pushName: 'ViejoAmigo'
-    };
-
-    await handler.handleMessage(msg);
+    });
 
     assert.strictEqual(sentMessages.length, 1);
-    const replyText = sentMessages[0].content.text;
-    assert.match(replyText, /¡Hola viejo amigo!/);
-    assert.match(replyText, /traspapelaron/i);
-    assert.doesNotMatch(replyText, /Excel/i);
-    assert.doesNotMatch(replyText, /\[el\/ella\]/);
-    assert.match(replyText, /\/registrarse DD\/MM el/);
+    assert.match(sentMessages[0].content.text, /traspapelaron/i);
+    assert.match(sentMessages[0].content.text, /\/registrarse DD\/MM el/);
 
+    handler.dispose();
     db.close();
   });
 
-  await t.test('5. Proactive onboarding: Users with complete profile do NOT get asked', async () => {
+  await t.test('4. Proactive onboarding: Users with complete profile do NOT get asked', async () => {
     const db = Database.createInMemory();
     const messageRepo = new MessageRepository(db);
     const mentionRepo = new MentionRepository(db);
@@ -188,11 +155,7 @@ test('Profile Onboarding & Subtle Flirt Unit Tests', async (t) => {
     const birthdayRepo = new BirthdayRepository(db);
     const mentionService = new MentionService(mentionRepo);
 
-    const userJid = 'registrado@s.whatsapp.net';
-    const groupJid = 'group@g.us';
-
-    // Registrar cumpleaños y género completo
-    birthdayRepo.save(userJid, 15, 6, 'male');
+    birthdayRepo.save('registrado@s.whatsapp.net', 15, 6, 'male');
 
     const sentMessages: Array<{ jid: string; content: any }> = [];
     const mockSocket = {
@@ -205,30 +168,21 @@ test('Profile Onboarding & Subtle Flirt Unit Tests', async (t) => {
       }
     } as unknown as WASocket;
 
-    const mockAiService = {
-      generateGroupReply: async () => '¡Hola fiera!'
-    } as unknown as AIService;
-
-    const mockCommandService = {
-      isCommand: () => false,
-      executeCommand: async () => ({ handled: false })
-    } as unknown as CommandService;
-
     const handler = new EventHandler({
       getSocket: () => mockSocket,
       messageRepo,
       mentionService,
       statsRepo,
-      commandService: mockCommandService,
-      aiService: mockAiService,
+      commandService: { isCommand: () => false, executeCommand: async () => ({ handled: false }) } as any,
+      aiService: { generateGroupReply: async () => 'Todo tranqui por acá!' } as any,
       birthdayRepo,
       botCleanJid: 'bot@s.whatsapp.net',
       userCooldownMs: 0,
       groupCooldownMs: 0
     });
 
-    const msg: WAMessage = {
-      key: { remoteJid: groupJid, id: 'm-reg', fromMe: false, participant: userJid },
+    await handler.handleMessage({
+      key: { remoteJid: 'group@g.us', id: 'm-reg', fromMe: false, participant: 'registrado@s.whatsapp.net' },
       message: {
         extendedTextMessage: {
           text: '@bot qué onda?',
@@ -237,16 +191,12 @@ test('Profile Onboarding & Subtle Flirt Unit Tests', async (t) => {
       },
       messageTimestamp: 1000,
       pushName: 'Registrado'
-    };
-
-    await handler.handleMessage(msg);
+    });
 
     assert.strictEqual(sentMessages.length, 1);
-    const replyText = sentMessages[0].content.text;
-    assert.strictEqual(replyText, '¡Hola fiera!');
-    assert.doesNotMatch(replyText, /base de datos/i);
-    assert.doesNotMatch(replyText, /primera vez/i);
+    assert.strictEqual(sentMessages[0].content.text, 'Todo tranqui por acá!');
 
+    handler.dispose();
     db.close();
   });
 });

@@ -330,7 +330,7 @@ test('Guardrails & Bot Behavior Rules Suite', async (suite) => {
     assert.strictEqual(res15.level, 'exhausted');
     assert.strictEqual(
       res15.finalMessage,
-      'Nos vemos dentro de una hora, maestro. Mi batería social necesita cargarse 🔋😴'
+      'Nos vemos dentro de una hora, che. Mi batería social necesita recargarse 🔋😴'
     );
 
     // Interacción 16+: Silencio absoluto

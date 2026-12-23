@@ -114,3 +114,53 @@ export function getQuotedContext(msg: WAMessage) {
     stanzaId: contextInfo.stanzaId
   };
 }
+
+export interface MediaDescriptor {
+  content: string;
+  isMediaOnly: boolean;
+}
+
+/**
+ * Extracts readable text or an explicit media placeholder ([envió sticker/imagen/audio/video/documento])
+ * so the LLM never guesses the content of non-text messages.
+ */
+export function extractMediaDescriptor(msg: WAMessage): MediaDescriptor {
+  const inner = unwrapMessage(msg.message);
+  if (!inner) return { content: '', isMediaOnly: true };
+
+  const text = getMessageText(msg).trim();
+  if (text) {
+    if (inner.imageMessage) {
+      return { content: `[envió imagen] ${text}`, isMediaOnly: false };
+    }
+    if (inner.videoMessage) {
+      return { content: `[envió video] ${text}`, isMediaOnly: false };
+    }
+    return { content: text, isMediaOnly: false };
+  }
+
+  if (inner.stickerMessage) {
+    return { content: '[envió sticker]', isMediaOnly: true };
+  }
+  if (inner.imageMessage) {
+    return { content: '[envió imagen]', isMediaOnly: true };
+  }
+  if (inner.audioMessage) {
+    return { content: '[envió audio]', isMediaOnly: true };
+  }
+  if (inner.videoMessage) {
+    return { content: '[envió video]', isMediaOnly: true };
+  }
+  if (inner.documentMessage) {
+    return { content: '[envió documento]', isMediaOnly: true };
+  }
+
+  return { content: '', isMediaOnly: true };
+}
+
+/**
+ * Returns true if the stored content is strictly a media placeholder without text.
+ */
+export function isMediaOnlyPlaceholder(text: string): boolean {
+  return /^\[envi[oó]\s+(sticker|imagen|audio|video|documento)\]$/i.test((text || '').trim());
+}

@@ -1,6 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { GuardrailsRepository, GroupJoinRequest, CommandAuditEntry, UserAlias } from '../database/repositories/guardrails.repository.js';
+import { getTodayCordoba } from '../utils/date.js';
+
+export type SpontaneousIntent = 'greeting' | 'congrats' | 'support' | 'topic_hook' | 'banter';
+
+const DEFAULT_INTENT_COOLDOWNS_MS: Record<Exclude<SpontaneousIntent, 'greeting'>, number> = {
+  congrats: 25 * 60 * 1000,   // 25 min — siempre alegrarse ante cosas lindas sin repetir en la misma charla
+  support: 25 * 60 * 1000,    // 25 min — acompañar si alguien está mal sin volverse pesado
+  topic_hook: 30 * 60 * 1000, // 30 min
+  banter: 45 * 60 * 1000      // 45 min
+};
 
 export interface SocialBatteryResult {
   allowed: boolean;
@@ -20,6 +30,10 @@ export class GuardrailsService {
   private botInstanceId: string;
   private memoryBlockedUsers = new Set<string>();
   private userFlirtTimestamps = new Map<string, number>();
+  private spontaneousGlobalLast = new Map<string, number>();
+  private spontaneousSoftBackoffUntil = new Map<string, number>();
+  private spontaneousIntentLast = new Map<string, number>();
+  private spontaneousDailyCount = new Map<string, { date: string; count: number }>();
 
   constructor(
     private guardrailsRepo: GuardrailsRepository,
@@ -224,7 +238,7 @@ export class GuardrailsService {
         allowed: true,
         count: currentCount,
         level: 'exhausted',
-        finalMessage: 'Nos vemos dentro de una hora, maestro. Mi batería social necesita cargarse 🔋😴'
+        finalMessage: 'Nos vemos dentro de una hora, che. Mi batería social necesita recargarse 🔋😴'
       };
     }
 
@@ -441,7 +455,8 @@ export class GuardrailsService {
     if (!text) return '';
     return text
       .replace(/(gsk_[A-Za-z0-9_-]{20,})/g, 'gsk_***')
-      .replace(/(AI_API_KEY\s*=\s*['"]?)[^'"\s]+/gi, '$1***')
+      .replace(/(AIza[A-Za-z0-9_-]{20,})/g, 'AIza***')
+      .replace(/((?:AI_API_KEY|GEMINI_API_KEY|DASHBOARD_TOKEN|SIGASTRA_API_KEY)\s*=\s*['"]?)[^'"\s]+/gi, '$1***')
       .replace(/(\b[A-Za-z0-9]{32,}\b)/g, '***');
   }
 
@@ -505,5 +520,84 @@ export class GuardrailsService {
 
   public getAllAuthorizedGroups(): Array<{ groupJid: string; groupName: string; introSent: boolean }> {
     return this.guardrailsRepo.getAllAuthorizedGroups();
+  }
+
+  // ============================================================
+  // 10. Cooldowns diferenciados del Router Semántico y Saludo Diario
+  // ============================================================
+
+  public hasGreetedToday(groupJid: string, date: Date = new Date()): boolean {
+    const today = getTodayCordoba(date);
+    return this.guardrailsRepo.getConfig(`bot_greeted:${groupJid}:${today}`, 'false') === 'true';
+  }
+
+  public markGreetedToday(groupJid: string, date: Date = new Date()): void {
+    const today = getTodayCordoba(date);
+    this.guardrailsRepo.setConfig(`bot_greeted:${groupJid}:${today}`, 'true');
+  }
+
+  public canTriggerSpontaneousGroup(
+    groupJid: string,
+    now: number = Date.now(),
+    globalCooldownMs: number = 18 * 60 * 1000,
+    dailyCap: number = 10
+  ): boolean {
+    const softUntil = this.spontaneousSoftBackoffUntil.get(groupJid) || 0;
+    if (now < softUntil) return false;
+
+    const lastGlobal = this.spontaneousGlobalLast.get(groupJid) || 0;
+    if (lastGlobal > 0 && now - lastGlobal < globalCooldownMs) return false;
+
+    const today = getTodayCordoba(new Date(now));
+    const tracker = this.spontaneousDailyCount.get(groupJid);
+    if (tracker && tracker.date === today && tracker.count >= dailyCap) {
+      return false;
+    }
+
+    return true;
+  }
+
+  public canTriggerSpontaneousIntent(
+    groupJid: string,
+    intent: SpontaneousIntent,
+    now: number = Date.now()
+  ): boolean {
+    if (intent === 'greeting') {
+      return !this.hasGreetedToday(groupJid, new Date(now));
+    }
+    const key = `${groupJid}:${intent}`;
+    const last = this.spontaneousIntentLast.get(key) || 0;
+    const cooldown = DEFAULT_INTENT_COOLDOWNS_MS[intent];
+    return last === 0 || now - last >= cooldown;
+  }
+
+  public recordSpontaneousIntent(
+    groupJid: string,
+    intent: SpontaneousIntent,
+    now: number = Date.now()
+  ): void {
+    this.spontaneousGlobalLast.set(groupJid, now);
+    this.spontaneousIntentLast.set(`${groupJid}:${intent}`, now);
+    this.spontaneousSoftBackoffUntil.delete(groupJid);
+
+    const today = getTodayCordoba(new Date(now));
+    const tracker = this.spontaneousDailyCount.get(groupJid);
+    if (!tracker || tracker.date !== today) {
+      this.spontaneousDailyCount.set(groupJid, { date: today, count: 1 });
+    } else {
+      tracker.count++;
+    }
+
+    if (intent === 'greeting') {
+      this.markGreetedToday(groupJid, new Date(now));
+    }
+  }
+
+  public recordSpontaneousSoftBackoff(
+    groupJid: string,
+    now: number = Date.now(),
+    backoffMs: number = 4 * 60 * 1000
+  ): void {
+    this.spontaneousSoftBackoffUntil.set(groupJid, now + backoffMs);
   }
 }
