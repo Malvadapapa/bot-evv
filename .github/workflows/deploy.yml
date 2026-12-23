@@ -11,9 +11,23 @@ jobs:
       - name: Actualizar, compilar y reiniciar bot
         shell: powershell
         run: |
+          $ErrorActionPreference = "Stop"
+
+          function Assert-Ok {
+            param([string]$Step)
+            if ($LASTEXITCODE -ne 0) {
+              Write-Error "Fallo paso: $Step (exit code $LASTEXITCODE)"
+              exit $LASTEXITCODE
+            }
+          }
+
           # 1. Configurar safe directory y PATH de herramientas globales
           git config --global --add safe.directory *
           $env:PATH = "C:\Program Files\nodejs;C:\Users\Administrador\AppData\Roaming\npm;$env:PATH"
+
+          Write-Host "Usuario runner: $(whoami)"
+          Write-Host "Node version: $(node -v)"
+          Write-Host "NPM version: $(npm -v)"
 
           # 2. Localizar directorio del bot
           $paths = @("C:\bot-evv", "C:\Users\Administrador\bot-evv", "$env:USERPROFILE\bot-evv")
@@ -32,18 +46,49 @@ jobs:
           Write-Host "Directorio encontrado: $target"
           Set-Location $target
 
-          # 3. Descargar cambios
-          Write-Host "Descargando ultimos cambios de main..."
-          git pull origin main
+          # Mostrar cwd real del proceso PM2 (diagnostico, no bloqueante)
+          try {
+            $pm2Info = pm2 describe bot-evv 2>&1 | Select-String -Pattern "exec cwd|script path|status"
+            if ($pm2Info) {
+              Write-Host "PM2 bot-evv info:"
+              $pm2Info | ForEach-Object { Write-Host "  $_" }
+            }
+          } catch {}
 
-          # 4. Instalar y compilar
+          # 3. Sincronizar limpiamente con origin/main (preserva .env, data/ y auth_info_*)
+          Write-Host "Sincronizando con origin/main..."
+          git fetch origin main
+          Assert-Ok "git fetch origin main"
+
+          git checkout -f main
+          Assert-Ok "git checkout -f main"
+
+          git reset --hard origin/main
+          Assert-Ok "git reset --hard origin/main"
+
+          Write-Host "Commit desplegado: $(git log -n 1 --oneline)"
+
+          # 4. Instalar dependencias y compilar TypeScript
           Write-Host "Instalando dependencias..."
           npm install
+          Assert-Ok "npm install"
 
           Write-Host "Compilando TypeScript..."
           npm run build
+          Assert-Ok "npm run build"
 
-          # 5. Reiniciar servicio en PM2
+          if (-not (Test-Path "dist\index.js")) {
+            Write-Error "No se encontro dist\index.js despues de compilar."
+            exit 1
+          }
+
+          $pkgVersion = (Get-Content "package.json" -Raw | ConvertFrom-Json).version
+          Write-Host "Version compilada en package.json: v$pkgVersion"
+
+          # 5. Reiniciar servicio en PM2 actualizando variables de entorno
           Write-Host "Reiniciando bot en PM2..."
-          pm2 restart bot-evv
-          Write-Host "Despliegue automatico completado con exito!"
+          pm2 restart bot-evv --update-env
+          Assert-Ok "pm2 restart bot-evv --update-env"
+
+          pm2 list
+          Write-Host "Despliegue automatico v$pkgVersion completado con exito!"
