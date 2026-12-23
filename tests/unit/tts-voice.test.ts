@@ -124,7 +124,9 @@ test('WhatsApp Voice Notes (Edge Neural TTS, Vivepop Filters, Audio Context & Da
         voiceTranscribeIncoming: false,
         voiceAllowExplicitRequest: true,
         voiceRandomChancePct: 0,
-        voiceMaxChars: 420
+        voiceMaxChars: 420,
+        voiceAllowPaidApi: false,
+        voiceAdminBypassQuota: true
       }),
       synthesizeWhatsAppVoiceNote: async () => ({
         oggBuffer: Buffer.from('OggS-fake-opus-data'),
@@ -230,7 +232,9 @@ test('WhatsApp Voice Notes (Edge Neural TTS, Vivepop Filters, Audio Context & Da
         voiceTranscribeIncoming: true,
         voiceAllowExplicitRequest: true,
         voiceRandomChancePct: 0,
-        voiceMaxChars: 420
+        voiceMaxChars: 420,
+        voiceAllowPaidApi: false,
+        voiceAdminBypassQuota: true
       }),
       updateConfig: (p) => p as any,
       previewTts: async () => fakeOgg
@@ -263,8 +267,120 @@ test('WhatsApp Voice Notes (Edge Neural TTS, Vivepop Filters, Audio Context & Da
       const html = await htmlRes.text();
       assert.ok(html.includes('nav-voice'));
       assert.ok(html.includes('voice-fx-grid'));
+      assert.ok(html.includes('voiceAllowPaidApi'));
+      assert.ok(html.includes('voiceAdminBypassQuota'));
     } finally {
       await server.stop();
     }
+  });
+
+  await t.test('6. Quota-aware audio falls back to text on paid API unless allowed or Admin bypasses', async () => {
+    const db = Database.createInMemory();
+    const msgRepo = new MessageRepository(db);
+    const mentionRepo = new MentionRepository(db);
+    const statsRepo = new StatisticsRepository(db);
+    const summaryRepo = new SummaryRepository(db);
+    const bdayRepo = new BirthdayRepository(db);
+    const jobRepo = new JobExecutionRepository(db);
+
+    const mockAiPaid = {
+      hasExternalProvider: true,
+      isFreeApiAvailable: () => false,
+      generateGroupReplyWithMeta: async () => ({
+        text: 'Respuesta via Gemini pago',
+        providerUsed: 'Gemini API',
+        isPaidProvider: true
+      }),
+      generateGroupReply: async () => 'Respuesta via Gemini pago'
+    } as unknown as AIService;
+
+    const cmdService = new CommandService(
+      new SummaryService(summaryRepo, msgRepo, mockAiPaid),
+      new MentionService(mentionRepo),
+      new ContextMarkerService(mentionRepo, msgRepo),
+      new BirthdayService(bdayRepo, jobRepo, mockAiPaid, msgRepo),
+      new StatisticsService(statsRepo),
+      undefined,
+      undefined,
+      undefined,
+      mockAiPaid,
+      '5493519999999' // Admin suffix
+    );
+
+    const sent: any[] = [];
+    const fakeSock: any = {
+      user: { id: '5493515554241:1@s.whatsapp.net' },
+      readMessages: async () => {},
+      sendPresenceUpdate: async () => {},
+      sendMessage: async (_jid: string, content: any) => {
+        sent.push(content);
+        return { key: { id: `q-${sent.length}` } };
+      }
+    };
+
+    const ttsCfg: any = {
+      voiceEnabled: true,
+      voiceId: 'es-AR-TomasNeural',
+      voiceFx: 'natural',
+      voiceRate: 1.0,
+      voicePitchHz: 0,
+      voiceReplyToAudio: true,
+      voiceTranscribeIncoming: false,
+      voiceAllowExplicitRequest: true,
+      voiceRandomChancePct: 0,
+      voiceMaxChars: 420,
+      voiceAllowPaidApi: false,
+      voiceAdminBypassQuota: true
+    };
+    const fakeTts = {
+      isEnabled: true,
+      getConfig: () => ({ ...ttsCfg }),
+      synthesizeWhatsAppVoiceNote: async () => ({
+        oggBuffer: Buffer.from('OggS-fake-opus'),
+        cleanText: 'ok',
+        voiceId: 'es-AR-TomasNeural',
+        voiceFx: 'natural'
+      })
+    } as unknown as TtsService;
+
+    const handler = new EventHandler({
+      getSocket: () => fakeSock,
+      messageRepo: msgRepo,
+      mentionService: new MentionService(mentionRepo),
+      statsRepo,
+      commandService: cmdService,
+      aiService: mockAiPaid,
+      ttsService: fakeTts,
+      userCooldownMs: 0,
+      groupCooldownMs: 0
+    });
+
+    // Non-admin asks in audio while on paid API + voiceAllowPaidApi=false -> TEXT!
+    await handler.handleMessage({
+      key: { id: 'q1', remoteJid: '123@g.us', participant: '5493511111111@s.whatsapp.net' },
+      pushName: 'Amigo',
+      message: { conversation: '@Mequetrefe decime hola en audio' }
+    } as any);
+    assert.equal(sent[0].text, 'Respuesta via Gemini pago');
+    assert.equal(sent[0].audio, undefined);
+
+    // Admin asks in audio while on paid API + voiceAdminBypassQuota=true -> PTT AUDIO!
+    await handler.handleMessage({
+      key: { id: 'q2', remoteJid: '123@g.us', participant: '5493519999999@s.whatsapp.net' },
+      pushName: 'Cristian',
+      message: { conversation: '@Mequetrefe decime hola en audio' }
+    } as any);
+    assert.equal(sent[1].ptt, true);
+    assert.equal(sent[1].mimetype, 'audio/ogg; codecs=opus');
+
+    // Now enable voiceAllowPaidApi=true -> Non-admin also gets PTT AUDIO!
+    ttsCfg.voiceAllowPaidApi = true;
+    await handler.handleMessage({
+      key: { id: 'q3', remoteJid: '123@g.us', participant: '5493512222222@s.whatsapp.net' },
+      pushName: 'Belu',
+      message: { conversation: '@Mequetrefe decime hola en audio' }
+    } as any);
+    assert.equal(sent[2].ptt, true);
+    assert.equal(sent[2].mimetype, 'audio/ogg; codecs=opus');
   });
 });

@@ -29,6 +29,8 @@ export interface VoiceConfig {
   voiceAllowExplicitRequest: boolean;
   voiceRandomChancePct: number;
   voiceMaxChars: number;
+  voiceAllowPaidApi: boolean;
+  voiceAdminBypassQuota: boolean;
 }
 
 /**
@@ -73,7 +75,9 @@ export const DEFAULT_VOICE_CONFIG: VoiceConfig = {
   voiceTranscribeIncoming: true,
   voiceAllowExplicitRequest: true,
   voiceRandomChancePct: 0,
-  voiceMaxChars: 420
+  voiceMaxChars: 420,
+  voiceAllowPaidApi: false,
+  voiceAdminBypassQuota: true
 };
 
 function resolveFfmpegPath(): string | null {

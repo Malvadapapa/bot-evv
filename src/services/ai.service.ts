@@ -266,8 +266,79 @@ export class AIService {
     return true;
   }
 
-  private canUseGemini(task: AITaskType, groupJid?: string | null): boolean {
+  public isFreeApiAvailable(): boolean {
+    if (
+      this.externalProvider?.isConfigured &&
+      !this.isGroqCircuitOpen &&
+      (this.groqDailyMaxCalls === 0 || this.getTodayGroqCalls() < this.groqDailyMaxCalls)
+    ) {
+      return true;
+    }
+    for (const rec of this.customProviders) {
+      if (
+        !rec.isPaid &&
+        rec.capability === 'chat' &&
+        rec.kind === 'openai_compatible' &&
+        rec.enabled &&
+        this.customChatInstances.has(rec.id) &&
+        (rec.dailyMaxCalls === 0 || this.getTodayCallsForProvider(rec.id) < rec.dailyMaxCalls)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public async transcribeAudioWithGemini(
+    audioBuffer: Buffer,
+    mimeType: string = 'audio/ogg',
+    bypassPaidCap: boolean = false,
+    groupJid?: string | null
+  ): Promise<string> {
+    if (!this.canUseGemini('utility', groupJid, bypassPaidCap)) {
+      return '';
+    }
+    const model = this.geminiProvider!.defaultFastModel || this.geminiProvider!.defaultModel;
+    const t0 = Date.now();
+    try {
+      const res = await this.geminiProvider!.transcribeAudio(audioBuffer, mimeType, 20_000);
+      this.logTelemetry({
+        task: 'utility',
+        provider: 'gemini',
+        model,
+        status: 'ok',
+        isFallback: true,
+        fallbackFrom: bypassPaidCap ? 'admin_voice_stt' : 'groq_whisper_unavailable',
+        promptTokens: res.usage.promptTokens,
+        completionTokens: res.usage.completionTokens,
+        totalTokens: res.usage.totalTokens,
+        latencyMs: Date.now() - t0,
+        groupJid
+      });
+      return res.text.trim();
+    } catch (err: any) {
+      this.logTelemetry({
+        task: 'utility',
+        provider: 'gemini',
+        model,
+        status: classifyErrorStatus(err),
+        isFallback: true,
+        fallbackFrom: bypassPaidCap ? 'admin_voice_stt' : 'groq_whisper_unavailable',
+        latencyMs: Date.now() - t0,
+        groupJid,
+        errorMessage: err?.message || String(err)
+      });
+      throw err;
+    }
+  }
+
+  private canUseGemini(
+    task: AITaskType,
+    groupJid?: string | null,
+    bypassDailyCap: boolean = false
+  ): boolean {
     if (!this.geminiProvider?.isConfigured) return false;
+    if (bypassDailyCap) return true;
     if (!this.geminiFallbackEnabled) {
       this.logTelemetry({
         task,
@@ -737,8 +808,9 @@ export class AIService {
     prompt: string,
     history: ChatMessage[] = [],
     options?: GenerateReplyOptions,
-    groupJid?: string | null
-  ): Promise<{ text: string; providerUsed: string; latencyMs: number }> {
+    groupJid?: string | null,
+    optsExtra?: { bypassPaidCap?: boolean }
+  ): Promise<{ text: string; providerUsed: string; latencyMs: number; isPaidProvider: boolean }> {
     const startTime = Date.now();
     const errors: string[] = [];
     let fallbackReason: string | null = null;
@@ -781,7 +853,8 @@ export class AIService {
         return {
           text: this.formatReplyOrSilence(res.text, resolvedOptions?.allowSilence),
           providerUsed: this.externalProvider!.name,
-          latencyMs: Date.now() - startTime
+          latencyMs: Date.now() - startTime,
+          isPaidProvider: false
         };
       } catch (err: any) {
         const errStatus = classifyErrorStatus(err);
@@ -829,7 +902,8 @@ export class AIService {
         return {
           text: this.formatReplyOrSilence(res.text, resolvedOptions?.allowSilence),
           providerUsed: rec.name,
-          latencyMs: Date.now() - startTime
+          latencyMs: Date.now() - startTime,
+          isPaidProvider: rec.isPaid
         };
       } catch (err: any) {
         const errStatus = classifyErrorStatus(err);
@@ -849,8 +923,8 @@ export class AIService {
       }
     }
 
-    // 2. Fallback 1: Gemini API (solo si está habilitado y dentro del tope diario)
-    if (this.canUseGemini('chat', groupJid)) {
+    // 2. Fallback 1: Gemini API (solo si está habilitado y dentro del tope diario, o bypass admin)
+    if (this.canUseGemini('chat', groupJid, Boolean(optsExtra?.bypassPaidCap))) {
       const gModel = this.geminiProvider!.defaultModel;
       const t0 = Date.now();
       try {
@@ -871,7 +945,8 @@ export class AIService {
         return {
           text: this.formatReplyOrSilence(res.text, options?.allowSilence),
           providerUsed: this.geminiProvider!.name,
-          latencyMs: Date.now() - startTime
+          latencyMs: Date.now() - startTime,
+          isPaidProvider: true
         };
       } catch (err: any) {
         const errStatus = classifyErrorStatus(err);
@@ -915,7 +990,8 @@ export class AIService {
         return {
           text: this.formatReplyOrSilence(res.text, resolvedOptions?.allowSilence),
           providerUsed: rec.name,
-          latencyMs: Date.now() - startTime
+          latencyMs: Date.now() - startTime,
+          isPaidProvider: rec.isPaid
         };
       } catch (err: any) {
         const errStatus = classifyErrorStatus(err);
@@ -952,7 +1028,8 @@ export class AIService {
         return {
           text: this.formatReplyOrSilence(raw, options?.allowSilence),
           providerUsed: this.metaProvider.name,
-          latencyMs: Date.now() - startTime
+          latencyMs: Date.now() - startTime,
+          isPaidProvider: false
         };
       } catch (err: any) {
         this.logTelemetry({
@@ -976,7 +1053,7 @@ export class AIService {
     throw new Error(`Todos los proveedores de IA fallaron (${errors.join(' | ')})`);
   }
 
-  public async generateGroupReply(
+  public async generateGroupReplyWithMeta(
     groupJid: string,
     prompt: string,
     senderName: string,
@@ -990,8 +1067,9 @@ export class AIService {
       intentHint?: string;
       allowSilence?: boolean;
       maxHistoryMessages?: number;
+      bypassPaidCap?: boolean;
     }
-  ): Promise<string> {
+  ): Promise<{ text: string; providerUsed: string; isPaidProvider: boolean }> {
     const formattedPrompt = `${senderName}: ${prompt}`;
     const result = await this.generateConversationReply(
       formattedPrompt,
@@ -1006,9 +1084,41 @@ export class AIService {
         allowSilence: options?.allowSilence,
         maxHistoryMessages: options?.maxHistoryMessages
       },
-      groupJid
+      groupJid,
+      { bypassPaidCap: options?.bypassPaidCap }
     );
-    return result.text;
+    return {
+      text: result.text,
+      providerUsed: result.providerUsed,
+      isPaidProvider: result.isPaidProvider
+    };
+  }
+
+  public async generateGroupReply(
+    groupJid: string,
+    prompt: string,
+    senderName: string,
+    recentHistory: ChatMessage[] = [],
+    options?: {
+      userGender?: 'male' | 'female' | null;
+      userName?: string;
+      isReplyingToBotJoke?: boolean;
+      personalityDirective?: string;
+      relevantMemories?: string[];
+      intentHint?: string;
+      allowSilence?: boolean;
+      maxHistoryMessages?: number;
+      bypassPaidCap?: boolean;
+    }
+  ): Promise<string> {
+    const res = await this.generateGroupReplyWithMeta(
+      groupJid,
+      prompt,
+      senderName,
+      recentHistory,
+      options
+    );
+    return res.text;
   }
 
   /**

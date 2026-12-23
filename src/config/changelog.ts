@@ -12,20 +12,33 @@ export interface ReleaseNote {
 }
 
 export const CURRENT_VERSION: ReleaseNote = {
-  version: '2.2.1',
+  version: '2.2.2',
   date: '23/12/2026',
-  title: 'Reacciones específicas a emojis de comida/zanahoria y respuesta tierna ante pedidos de imágenes',
+  title: 'Control de cuota paga en audios y prioridad total para el Administrador',
   broadcast: true,
   highlights: [
-    'Ahora reconoce qué comida o bebida le mandan en emojis (sandía, tomate, pizza, asado, mate, etc.) y reacciona variado en lugar de repetir siempre la misma frase; si mandan zanahoria (🥕) la rechaza en chiste',
-    'Cuando le piden crear o dibujar una imagen, responde con ternura de mascota que todavía no puede hacerlo'
+    'Si se agota la cuota gratuita de la API, los pedidos de audio responden automáticamente con texto para no consumir Gemini',
+    'Nuevos switches en la pestaña "Voz y Audios": permitir audios con API paga (Gemini) y responder siempre al Administrador incluso con cuota de Gemini',
+    'Fallback de transcripción de audio entrante vía Gemini STT cuando el Administrador lo requiere o se habilita API paga'
   ],
   fixes: [
-    'Se quitó el ejemplo literal de comida que provocaba respuestas repetidas ante emojis gastronómicos'
+    'Protección anti-gasto innecesario en respuestas y transcripciones de voz cuando la cuota gratis no está disponible'
   ]
 };
 
 export const CHANGELOG_HISTORY: ReleaseNote[] = [
+  {
+    version: '2.2.1',
+    date: '23/12/2026',
+    title: 'Reacciones específicas a emojis de comida/zanahoria y respuesta tierna ante pedidos de imágenes',
+    highlights: [
+      'Ahora reconoce qué comida o bebida le mandan en emojis (sandía, tomate, pizza, asado, mate, etc.) y reacciona variado en lugar de repetir siempre la misma frase; si mandan zanahoria (🥕) la rechaza en chiste',
+      'Cuando le piden crear o dibujar una imagen, responde con ternura de mascota que todavía no puede hacerlo'
+    ],
+    fixes: [
+      'Se quitó el ejemplo literal de comida que provocaba respuestas repetidas ante emojis gastronómicos'
+    ]
+  },
   {
     version: '2.2.0',
     date: '23/12/2026',

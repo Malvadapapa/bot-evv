@@ -341,6 +341,11 @@ export class EventHandler {
       'i'
     );
 
+    const isSenderAdmin =
+      typeof this.config.commandService.checkAdminPermission === 'function'
+        ? this.config.commandService.checkAdminPermission(senderJid, pushName)
+        : false;
+
     let incomingWasAudio = false;
     if (isGroup) {
       let isMentioned =
@@ -359,34 +364,70 @@ export class EventHandler {
         const audioSecs = getAudioDurationSeconds(msg);
         if (
           voiceCfg.voiceTranscribeIncoming &&
-          this.config.groqApiKey &&
           audioSecs <= 65 &&
           (isQuotingBot || voiceCfg.voiceReplyToAudio)
         ) {
-          try {
-            const rawBuf = (await downloadMediaMessage(msg, 'buffer', {})) as Buffer;
-            const transcript = await this.config.ttsService.transcribeAudioWithGroq(
-              rawBuf,
-              this.config.groqApiKey
-            );
-            if (transcript) {
-              text = `[audio] ${transcript}`;
-              // Persist transcript so history/summary/RAG see what was said
-              this.config.messageRepo.save({
-                id: msgId,
-                groupJid: remoteJid,
-                senderJid,
-                senderName: pushName,
-                content: text,
-                timestamp,
-                rawQuoted: rawQuotedJson
-              });
-              if (nameRegex.test(transcript) || /\bmequetrefe\b/i.test(transcript)) {
-                isMentioned = true;
-              }
+          const canUsePaidForAudio = Boolean(
+            voiceCfg.voiceAllowPaidApi || (isSenderAdmin && voiceCfg.voiceAdminBypassQuota)
+          );
+          const freeAvailable =
+            typeof this.config.aiService.isFreeApiAvailable === 'function'
+              ? this.config.aiService.isFreeApiAvailable()
+              : true;
+
+          let transcript = '';
+          let rawBuf: Buffer | null = null;
+          if (freeAvailable && this.config.groqApiKey) {
+            try {
+              rawBuf = (await downloadMediaMessage(msg, 'buffer', {})) as Buffer;
+              transcript = await this.config.ttsService.transcribeAudioWithGroq(
+                rawBuf,
+                this.config.groqApiKey
+              );
+            } catch (err: any) {
+              console.warn(`⚠️ [Voice] Error transcribiendo con Groq Whisper:`, err?.message || err);
             }
-          } catch (err: any) {
-            console.warn(`⚠️ [Voice] No se pudo transcribir audio entrante:`, err?.message || err);
+          }
+
+          if (
+            !transcript &&
+            canUsePaidForAudio &&
+            typeof this.config.aiService.transcribeAudioWithGemini === 'function'
+          ) {
+            try {
+              if (!rawBuf) {
+                rawBuf = (await downloadMediaMessage(msg, 'buffer', {})) as Buffer;
+              }
+              transcript = await this.config.aiService.transcribeAudioWithGemini(
+                rawBuf,
+                'audio/ogg',
+                isSenderAdmin && voiceCfg.voiceAdminBypassQuota,
+                remoteJid
+              );
+            } catch (err: any) {
+              console.warn(`⚠️ [Voice] Error transcribiendo con Gemini STT:`, err?.message || err);
+            }
+          } else if (!transcript && !freeAvailable && !canUsePaidForAudio) {
+            console.log(
+              `🛡️ [Voice] Cuota gratuita agotada: omitiendo transcripción paga de audio de ${pushName}.`
+            );
+          }
+
+          if (transcript) {
+            text = `[audio] ${transcript}`;
+            // Persist transcript so history/summary/RAG see what was said
+            this.config.messageRepo.save({
+              id: msgId,
+              groupJid: remoteJid,
+              senderJid,
+              senderName: pushName,
+              content: text,
+              timestamp,
+              rawQuoted: rawQuotedJson
+            });
+            if (nameRegex.test(transcript) || /\bmequetrefe\b/i.test(transcript)) {
+              isMentioned = true;
+            }
           }
         }
         if (isQuotingBot || isMentioned) {
@@ -579,21 +620,41 @@ export class EventHandler {
       const userGender = userProfile?.gender || null;
       const isReplyingToBotJoke = Boolean(quoted?.stanzaId && this.botJokeMsgIds.has(quoted.stanzaId));
 
-      let aiReply = await this.config.aiService.generateGroupReply(
-        remoteJid,
-        cleanPrompt || text,
-        pushName,
-        recentHistory,
-        {
-          userGender,
-          userName: pushName,
-          isReplyingToBotJoke,
-          personalityDirective: socialBatteryDirective,
-          relevantMemories: ragBullets,
-          allowSilence: false,
-          maxHistoryMessages: this.contextWindowMessages
-        }
+      const adminBypassPaidCap = Boolean(
+        isSenderAdmin && this.config.ttsService?.getConfig().voiceAdminBypassQuota
       );
+      const genOpts = {
+        userGender,
+        userName: pushName,
+        isReplyingToBotJoke,
+        personalityDirective: socialBatteryDirective,
+        relevantMemories: ragBullets,
+        allowSilence: false,
+        maxHistoryMessages: this.contextWindowMessages,
+        bypassPaidCap: adminBypassPaidCap
+      };
+
+      let aiReply = '';
+      let usedPaidProvider = false;
+      if (typeof this.config.aiService.generateGroupReplyWithMeta === 'function') {
+        const metaRes = await this.config.aiService.generateGroupReplyWithMeta(
+          remoteJid,
+          cleanPrompt || text,
+          pushName,
+          recentHistory,
+          genOpts
+        );
+        aiReply = metaRes.text;
+        usedPaidProvider = metaRes.isPaidProvider;
+      } else {
+        aiReply = await this.config.aiService.generateGroupReply(
+          remoteJid,
+          cleanPrompt || text,
+          pushName,
+          recentHistory,
+          genOpts
+        );
+      }
 
       if (!aiReply || !aiReply.trim()) {
         try {
@@ -651,7 +712,28 @@ export class EventHandler {
           );
         const randomAudio =
           vCfg.voiceRandomChancePct > 0 && Math.random() * 100 < vCfg.voiceRandomChancePct;
-        preferAudio = Boolean((incomingWasAudio && vCfg.voiceReplyToAudio) || explicitAudioAsk || randomAudio);
+        const wantsAudio = Boolean(
+          (incomingWasAudio && vCfg.voiceReplyToAudio) || explicitAudioAsk || randomAudio
+        );
+
+        if (wantsAudio) {
+          const freeAvailable =
+            typeof this.config.aiService.isFreeApiAvailable === 'function'
+              ? this.config.aiService.isFreeApiAvailable()
+              : true;
+          const usedPaidOrExhausted = Boolean(usedPaidProvider || !freeAvailable);
+          const allowPaidForSender = Boolean(
+            vCfg.voiceAllowPaidApi || (isSenderAdmin && vCfg.voiceAdminBypassQuota)
+          );
+          if (usedPaidOrExhausted && !allowPaidForSender) {
+            preferAudio = false;
+            console.log(
+              `🛡️ [Voice] Cuota gratuita agotada / respuesta vía API paga: respondiendo en texto a ${pushName} (voiceAllowPaidApi=false).`
+            );
+          } else {
+            preferAudio = true;
+          }
+        }
       }
 
       if (this.config.dryRun) {

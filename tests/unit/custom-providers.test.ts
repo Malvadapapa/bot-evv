@@ -223,7 +223,9 @@ test('Custom Multi-API Providers, Clickable Cards & Fallback Priority', async (t
         voiceTranscribeIncoming: true,
         voiceAllowExplicitRequest: true,
         voiceRandomChancePct: 0,
-        voiceMaxChars: 420
+        voiceMaxChars: 420,
+        voiceAllowPaidApi: false,
+        voiceAdminBypassQuota: true
       }),
       updateConfig: (p) => p as any,
       getAiMetrics: () => ({ summary: { totals: {}, byProvider: {}, byTask: {} }, events: [], customProviders: [] }),

@@ -1284,11 +1284,15 @@ export function renderMainDashboardHtml(params: {
         </div>
 
         <div class="card">
-          <h3>2. Cuándo responder con audio</h3>
+          <h3>2. Cuándo responder con audio y control de cuota</h3>
           <div style="display:flex;flex-direction:column;gap:10px;">
             <label class="toggle"><input type="checkbox" id="voiceReplyToAudio" /> <span>Responder con audio cuando le mandan un audio</span></label>
             <label class="toggle"><input type="checkbox" id="voiceTranscribeIncoming" /> <span>Escuchar audios entrantes con Groq Whisper (gratis)</span></label>
             <label class="toggle"><input type="checkbox" id="voiceAllowExplicitRequest" /> <span>Permitir pedido explícito ("en audio" / <code>/voz</code>)</span></label>
+            <div class="divider" style="margin:6px 0;"></div>
+            <label class="toggle"><input type="checkbox" id="voiceAllowPaidApi" /> <span>Permitir responder audios usando API paga (Gemini) cuando se agote la cuota gratis</span></label>
+            <label class="toggle"><input type="checkbox" id="voiceAdminBypassQuota" /> <span>Responder siempre al Administrador (incluso con audio y cuota de Gemini)</span></label>
+            <div class="info-box" style="margin-top:2px;">Si la cuota gratis se agota y la opción de API paga está destildada, Mequetrefe responde con <strong>texto</strong> para proteger tu saldo de Gemini (excepto si te habla el Administrador).</div>
             <div class="grid-2" style="margin-top:4px;">
               <label class="field" for="voiceRandomChancePct">
                 <span>Probabilidad en charla de texto (%)</span>
@@ -3015,6 +3019,8 @@ export function renderMainDashboardHtml(params: {
           document.getElementById('voiceAllowExplicitRequest').checked = cfg.voiceAllowExplicitRequest !== false;
           document.getElementById('voiceRandomChancePct').value = cfg.voiceRandomChancePct ?? 0;
           document.getElementById('voiceMaxChars').value = cfg.voiceMaxChars ?? 420;
+          document.getElementById('voiceAllowPaidApi').checked = Boolean(cfg.voiceAllowPaidApi);
+          document.getElementById('voiceAdminBypassQuota').checked = cfg.voiceAdminBypassQuota !== false;
           updateVoiceLabels();
         } catch {
           showToast('Error cargando configuración de voz', 'err');
@@ -3074,7 +3080,9 @@ export function renderMainDashboardHtml(params: {
           voiceTranscribeIncoming: document.getElementById('voiceTranscribeIncoming').checked,
           voiceAllowExplicitRequest: document.getElementById('voiceAllowExplicitRequest').checked,
           voiceRandomChancePct: Number(document.getElementById('voiceRandomChancePct').value),
-          voiceMaxChars: Number(document.getElementById('voiceMaxChars').value)
+          voiceMaxChars: Number(document.getElementById('voiceMaxChars').value),
+          voiceAllowPaidApi: document.getElementById('voiceAllowPaidApi').checked,
+          voiceAdminBypassQuota: document.getElementById('voiceAdminBypassQuota').checked
         };
         try {
           const res = await fetch('/api/config', {

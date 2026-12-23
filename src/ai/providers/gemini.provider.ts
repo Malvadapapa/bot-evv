@@ -217,4 +217,85 @@ export class GeminiProvider implements AIProvider {
 
     return values as number[];
   }
+
+  /**
+   * Transcribes a WhatsApp voice note / audio buffer into literal Spanish text using Gemini inlineData.
+   */
+  public async transcribeAudio(
+    audioBuffer: Buffer,
+    mimeType: string = 'audio/ogg',
+    timeoutMs: number = 20_000
+  ): Promise<ProviderReplyWithMeta> {
+    if (!this.isConfigured) {
+      throw new ProviderError('GEMINI_API_KEY no configurada para transcripción de audio', {
+        provider: this.name
+      });
+    }
+    if (!audioBuffer || audioBuffer.length === 0) {
+      throw new ProviderError('Buffer de audio vacío', { provider: this.name });
+    }
+
+    const modelToUse = this.fastModel || this.model;
+    const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(modelToUse)}:generateContent?key=${encodeURIComponent(this.apiKey)}`;
+    const cleanMime = (mimeType || 'audio/ogg').split(';')[0].trim();
+
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: 'Transcribí fielmente al español argentino este audio de WhatsApp. Devolvé ÚNICAMENTE la transcripción literal sin comentarios.'
+              },
+              {
+                inlineData: {
+                  mimeType: cleanMime,
+                  data: audioBuffer.toString('base64')
+                }
+              }
+            ]
+          }
+        ],
+        generationConfig: {
+          temperature: 0,
+          maxOutputTokens: 512
+        }
+      }),
+      signal: AbortSignal.timeout(timeoutMs)
+    });
+
+    if (!response.ok) {
+      const errText = await response.text().catch(() => '');
+      const retryAfterMs = parseRetryAfterMs(response.headers?.get?.('retry-after'));
+      throw new ProviderError(`HTTP ${response.status} en Gemini STT: ${errText}`, {
+        provider: this.name,
+        statusCode: response.status,
+        isRateLimit: response.status === 429,
+        retryAfterMs
+      });
+    }
+
+    const data = (await response.json()) as any;
+    const parts = data?.candidates?.[0]?.content?.parts;
+    const text = Array.isArray(parts)
+      ? parts
+          .map((p: any) => (typeof p?.text === 'string' ? p.text : ''))
+          .join('')
+          .trim()
+      : '';
+
+    const promptTokens = Number(data?.usageMetadata?.promptTokenCount ?? 0);
+    const candidateTokens = Number(data?.usageMetadata?.candidatesTokenCount ?? 0);
+    const thoughtTokens = Number(data?.usageMetadata?.thoughtsTokenCount ?? 0);
+    const completionTokens = candidateTokens + thoughtTokens;
+    const totalTokens = Number(data?.usageMetadata?.totalTokenCount ?? promptTokens + completionTokens);
+
+    return {
+      text,
+      usage: { promptTokens, completionTokens, totalTokens }
+    };
+  }
 }

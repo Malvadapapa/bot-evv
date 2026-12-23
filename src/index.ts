@@ -258,7 +258,9 @@ function loadRuntimeConfig(): RuntimeBotConfig {
     voiceTranscribeIncoming: getBool('cfg_voice_transcribe_incoming', DEFAULT_VOICE_CONFIG.voiceTranscribeIncoming),
     voiceAllowExplicitRequest: getBool('cfg_voice_allow_explicit', DEFAULT_VOICE_CONFIG.voiceAllowExplicitRequest),
     voiceRandomChancePct: getNum('cfg_voice_random_chance_pct', DEFAULT_VOICE_CONFIG.voiceRandomChancePct),
-    voiceMaxChars: getNum('cfg_voice_max_chars', DEFAULT_VOICE_CONFIG.voiceMaxChars)
+    voiceMaxChars: getNum('cfg_voice_max_chars', DEFAULT_VOICE_CONFIG.voiceMaxChars),
+    voiceAllowPaidApi: getBool('cfg_voice_allow_paid_api', DEFAULT_VOICE_CONFIG.voiceAllowPaidApi),
+    voiceAdminBypassQuota: getBool('cfg_voice_admin_bypass_quota', DEFAULT_VOICE_CONFIG.voiceAdminBypassQuota)
   };
 }
 
@@ -274,7 +276,9 @@ const ttsService = new TtsService({
   voiceTranscribeIncoming: runtimeConfig.voiceTranscribeIncoming,
   voiceAllowExplicitRequest: runtimeConfig.voiceAllowExplicitRequest,
   voiceRandomChancePct: runtimeConfig.voiceRandomChancePct,
-  voiceMaxChars: runtimeConfig.voiceMaxChars
+  voiceMaxChars: runtimeConfig.voiceMaxChars,
+  voiceAllowPaidApi: runtimeConfig.voiceAllowPaidApi,
+  voiceAdminBypassQuota: runtimeConfig.voiceAdminBypassQuota
 });
 
 // Aplicar overrides guardados en SQLite al iniciar
@@ -597,6 +601,8 @@ const statusServer = new StatusServer({
     guardrailsService.setConfig('cfg_voice_allow_explicit', String(runtimeConfig.voiceAllowExplicitRequest));
     guardrailsService.setConfig('cfg_voice_random_chance_pct', String(runtimeConfig.voiceRandomChancePct));
     guardrailsService.setConfig('cfg_voice_max_chars', String(runtimeConfig.voiceMaxChars));
+    guardrailsService.setConfig('cfg_voice_allow_paid_api', String(runtimeConfig.voiceAllowPaidApi));
+    guardrailsService.setConfig('cfg_voice_admin_bypass_quota', String(runtimeConfig.voiceAdminBypassQuota));
 
     ttsService.updateConfig({
       voiceEnabled: runtimeConfig.voiceEnabled,
@@ -608,7 +614,9 @@ const statusServer = new StatusServer({
       voiceTranscribeIncoming: runtimeConfig.voiceTranscribeIncoming,
       voiceAllowExplicitRequest: runtimeConfig.voiceAllowExplicitRequest,
       voiceRandomChancePct: runtimeConfig.voiceRandomChancePct,
-      voiceMaxChars: runtimeConfig.voiceMaxChars
+      voiceMaxChars: runtimeConfig.voiceMaxChars,
+      voiceAllowPaidApi: runtimeConfig.voiceAllowPaidApi,
+      voiceAdminBypassQuota: runtimeConfig.voiceAdminBypassQuota
     });
 
     // Hot-reload en servicios activos

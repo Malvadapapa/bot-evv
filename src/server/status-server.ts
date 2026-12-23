@@ -75,6 +75,8 @@ export interface RuntimeBotConfig {
   voiceAllowExplicitRequest: boolean;
   voiceRandomChancePct: number;
   voiceMaxChars: number;
+  voiceAllowPaidApi: boolean;
+  voiceAdminBypassQuota: boolean;
 }
 
 export interface ModelProbeResult {
@@ -222,7 +224,9 @@ const configPatchSchema = z
     voiceTranscribeIncoming: z.boolean().optional(),
     voiceAllowExplicitRequest: z.boolean().optional(),
     voiceRandomChancePct: z.number().int().min(0).max(100).optional(),
-    voiceMaxChars: z.number().int().min(100).max(600).optional()
+    voiceMaxChars: z.number().int().min(100).max(600).optional(),
+    voiceAllowPaidApi: z.boolean().optional(),
+    voiceAdminBypassQuota: z.boolean().optional()
   })
   .strict();
 

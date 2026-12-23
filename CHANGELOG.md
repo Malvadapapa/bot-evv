@@ -4,6 +4,14 @@ Todas las novedades, mejoras y correcciones del bot de WhatsApp para grupos.
 
 ---
 
+## [v2.2.2] - 2026-12-23
+### ✨ Novedades y Mejoras
+- **Control de cuota paga en audios (`Voz y Audios`):** Nuevo toggle `voiceAllowPaidApi` (apagado por defecto) para elegir si se permiten respuestas y transcripciones de audio usando Gemini cuando se agota la cuota gratuita. Si está apagado, Mequetrefe responde con **texto** para proteger el saldo.
+- **Prioridad total para el Administrador:** Nuevo toggle `voiceAdminBypassQuota` (activo por defecto) para que al Admin siempre se le responda incluso con audio y superando el tope diario de Gemini si hace falta.
+- **Fallback STT con Gemini:** Nuevo método `GeminiProvider.transcribeAudio()` (vía `inlineData`) activado únicamente cuando corresponde (`voiceAllowPaidApi` o Admin).
+
+---
+
 ## [v2.2.1] - 2026-12-23
 ### ✨ Novedades y Mejoras
 - **Reacciones específicas a emojis de comida y zanahoria (`🥕`):** Se actualizó `chat_system` en `character.ts` y `prompt-config.service.ts` para nombrar qué comida o bebida se envió y variar la reacción, rechazando la zanahoria (`🥕`) en chiste.
