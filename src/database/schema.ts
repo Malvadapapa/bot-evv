@@ -225,4 +225,24 @@ CREATE TABLE IF NOT EXISTS ai_telemetry_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_ai_telemetry_time ON ai_telemetry_logs(timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_ai_telemetry_provider_time ON ai_telemetry_logs(provider, timestamp DESC);
+
+-- 20. Registro dinámico de APIs / proveedores adicionales (chat, imagen, embedding)
+CREATE TABLE IF NOT EXISTS ai_custom_providers (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'openai_compatible',
+  capability TEXT NOT NULL DEFAULT 'chat',
+  base_url TEXT NOT NULL,
+  api_key TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL,
+  fast_model TEXT,
+  daily_max_calls INTEGER NOT NULL DEFAULT 100,
+  priority INTEGER NOT NULL DEFAULT 50,
+  is_paid INTEGER NOT NULL DEFAULT 0,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  color TEXT NOT NULL DEFAULT '#06b6d4',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_custom_providers_order ON ai_custom_providers(enabled DESC, is_paid ASC, priority ASC);
 `;

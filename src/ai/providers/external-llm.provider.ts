@@ -27,10 +27,18 @@ export class ExternalLLMProvider implements AIProvider {
     private providerType: ExternalProviderType,
     private apiKey: string,
     modelName?: string,
-    defaultHistoryWindow: number = 20
+    defaultHistoryWindow: number = 20,
+    customEndpoint?: string,
+    customDisplayName?: string
   ) {
-    this.name = `External LLM (${providerType.toUpperCase()})`;
-    this.endpoint = ENDPOINTS[providerType] || ENDPOINTS.groq;
+    this.name =
+      customDisplayName && customDisplayName.trim()
+        ? customDisplayName.trim()
+        : `External LLM (${providerType.toUpperCase()})`;
+    this.endpoint =
+      customEndpoint && customEndpoint.trim()
+        ? customEndpoint.trim()
+        : ENDPOINTS[providerType] || ENDPOINTS.groq;
     this.model = modelName || DEFAULT_MODELS[providerType] || DEFAULT_MODELS.groq;
     this.defaultHistoryWindow = defaultHistoryWindow;
   }

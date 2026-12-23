@@ -12,3 +12,4 @@ export * from './repositories/guardrails.repository.js';
 export * from './repositories/reminder.repository.js';
 export * from './repositories/memory.repository.js';
 export * from './repositories/ai-telemetry.repository.js';
+export * from './repositories/custom-provider.repository.js';

@@ -377,8 +377,8 @@ export function baseDashboardStyles(): string {
     .switch input:checked + .switch-track::after { transform: translateX(20px); }
     .switch input:focus-visible + .switch-track { outline: 2px solid var(--focus); outline-offset: 2px; }
 
-    /* Large Traffic-Light Consumption Cards */
-    .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    /* Large Traffic-Light Consumption Cards (dynamic auto-fit grid) */
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(235px, 1fr)); gap: 12px; }
     .kpi-card {
       background: var(--surface);
       border: 2px solid #22c55e;
@@ -388,10 +388,18 @@ export function baseDashboardStyles(): string {
       flex-direction: column;
       gap: 6px;
       box-shadow: 0 10px 24px rgba(0, 0, 0, 0.25);
+      transition: transform 0.14s ease, box-shadow 0.14s ease;
     }
+    .kpi-card.clickable { cursor: pointer; }
+    .kpi-card.clickable:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 14px 28px rgba(0, 0, 0, 0.38);
+    }
+    .kpi-card.clickable:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
     .kpi-card.kpi-green { border: 2px solid #22c55e; }
     .kpi-card.kpi-yellow { border: 2px solid #eab308; }
     .kpi-card.kpi-red { border: 2px solid #ef4444; }
+    .kpi-card.kpi-muted { border: 2px dashed #475569; opacity: 0.8; }
     .kpi-card.kpi-black {
       border: 3px solid #000000;
       background: #020617;
@@ -402,6 +410,8 @@ export function baseDashboardStyles(): string {
     .kpi-big { font-size: 1.55rem; font-weight: 800; color: #f8fafc; line-height: 1.15; }
     .kpi-bar { width: 100%; height: 7px; border-radius: 999px; background: #1e293b; overflow: hidden; margin-top: 4px; }
     .kpi-bar-fill { height: 100%; border-radius: 999px; background: #22c55e; transition: width 0.25s ease; }
+    .kpi-edit-hint { font-size: 0.72rem; color: #64748b; margin-top: 2px; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+    .kpi-card.clickable:hover .kpi-edit-hint { color: #93c5fd; }
     .kpi-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 0.78rem; color: var(--text-muted); align-items: center; }
     .active-prov-banner {
       display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
@@ -410,8 +420,70 @@ export function baseDashboardStyles(): string {
     .chart-wrap { width: 100%; overflow-x: auto; background: var(--surface-soft); border: 1px solid var(--border); border-radius: 10px; padding: 10px; }
     .chart-legend { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 8px; font-size: 0.79rem; color: #cbd5e1; }
     .chart-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
-    @media (max-width: 1100px) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     @media (max-width: 640px) { .kpi-grid { grid-template-columns: 1fr; } }
+
+    /* Modals */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 90;
+      background: rgba(2, 6, 23, 0.76);
+      backdrop-filter: blur(4px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-backdrop.hidden { display: none; }
+    .modal-box {
+      width: 100%;
+      max-width: 560px;
+      max-height: 92vh;
+      overflow-y: auto;
+      background: #111b2f;
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+      display: flex;
+      flex-direction: column;
+    }
+    .modal-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+    }
+    .modal-head h3 { margin: 0; font-size: 1.04rem; }
+    .modal-close {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+      border-radius: 8px;
+      width: 32px;
+      height: 32px;
+      font-size: 1.1rem;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .modal-close:hover { background: #1e293b; color: #f8fafc; }
+    .modal-body { padding: 18px 20px; display: flex; flex-direction: column; gap: 12px; }
+    .modal-foot {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 14px 20px;
+      border-top: 1px solid var(--border);
+      background: var(--surface-soft);
+      border-radius: 0 0 16px 16px;
+    }
+    .color-row { display: flex; gap: 8px; align-items: center; }
+    .color-row input[type="color"] { width: 44px; height: 38px; padding: 2px; border-radius: 8px; border: 1px solid var(--border-strong); background: var(--surface-soft); cursor: pointer; }
 
     /* Master-Detail Prompts */
     .prompt-list { display: flex; flex-direction: column; gap: 6px; max-height: 560px; overflow-y: auto; padding-right: 2px; }
@@ -596,6 +668,7 @@ export function renderMainDashboardHtml(params: {
   hasManagement: boolean;
   hasGroups?: boolean;
   hasPairing?: boolean;
+  hasCustomProviders?: boolean;
 }): string {
   const {
     snap,
@@ -604,7 +677,8 @@ export function renderMainDashboardHtml(params: {
     hasMetrics,
     hasManagement,
     hasGroups = false,
-    hasPairing = false
+    hasPairing = false,
+    hasCustomProviders = false
   } = params;
   const badgeClass =
     snap.state === 'CONNECTED'
@@ -892,6 +966,7 @@ export function renderMainDashboardHtml(params: {
               <option value="all">Total</option>
             </select>
             <label class="toggle small"><input type="checkbox" id="metrics-only-issues" /> <span>Solo errores/fallbacks</span></label>
+            ${hasCustomProviders ? '<button id="btn-open-add-api" class="btn small-btn" type="button">+ Agregar API</button>' : ''}
             <button id="btn-refresh-metrics" class="btn secondary small-btn" type="button">↻ Actualizar</button>
           </div>
         </header>
@@ -906,42 +981,46 @@ export function renderMainDashboardHtml(params: {
           </div>
         </div>
 
-        <div class="kpi-grid">
-          <div id="kpi-card-groq" class="kpi-card kpi-green">
+        <div id="kpi-grid" class="kpi-grid">
+          <div id="kpi-card-groq" class="kpi-card kpi-green clickable" role="button" tabindex="0" data-edit-builtin="groq" aria-label="Editar límites de Groq">
             <div class="kpi-top"><span class="kpi-title">Groq · Primario Gratis</span><span id="kpi-badge-groq" class="badge ok">Sano</span></div>
             <span id="kpi-groq-calls" class="kpi-big">—</span>
             <div class="kpi-bar"><div id="kpi-bar-groq" class="kpi-bar-fill" style="width:0%"></div></div>
             <span id="kpi-groq-tokens" class="sub">—</span>
+            <span class="kpi-edit-hint"><span>Primario gratis</span><span>⚙️ Editar límite</span></span>
           </div>
-          <div id="kpi-card-gem" class="kpi-card kpi-green">
+          <div id="kpi-card-gem" class="kpi-card kpi-green clickable" role="button" tabindex="0" data-edit-builtin="gemini" aria-label="Editar límites de Gemini Chat">
             <div class="kpi-top"><span class="kpi-title">Gemini Chat · Fallback</span><span id="kpi-badge-gem" class="badge ok">Sano</span></div>
             <span id="kpi-gem-calls" class="kpi-big">—</span>
             <div class="kpi-bar"><div id="kpi-bar-gem" class="kpi-bar-fill" style="width:0%"></div></div>
             <span id="kpi-gem-cost" class="sub">—</span>
+            <span class="kpi-edit-hint"><span>API paga (resguardar)</span><span>⚙️ Editar límite</span></span>
           </div>
-          <div id="kpi-card-emb" class="kpi-card kpi-green">
+          <div id="kpi-card-emb" class="kpi-card kpi-green clickable" role="button" tabindex="0" data-edit-builtin="embeddings" aria-label="Editar límites de Embeddings">
             <div class="kpi-top"><span class="kpi-title">Gemini Embeddings</span><span id="kpi-badge-emb" class="badge ok">Sano</span></div>
             <span id="kpi-gem-emb-calls" class="kpi-big">—</span>
             <div class="kpi-bar"><div id="kpi-bar-emb" class="kpi-bar-fill" style="width:0%"></div></div>
             <span id="kpi-gem-emb-sub" class="sub">—</span>
+            <span class="kpi-edit-hint"><span>Local $0 / Gemini</span><span>⚙️ Editar límite</span></span>
           </div>
-          <div id="kpi-card-meta" class="kpi-card kpi-green">
+          <div id="kpi-card-meta" class="kpi-card kpi-green clickable" role="button" tabindex="0" data-edit-builtin="meta" aria-label="Editar configuración de Meta AI">
             <div class="kpi-top"><span class="kpi-title">Meta AI / Fallbacks</span><span id="kpi-badge-meta" class="badge ok">Sano</span></div>
             <span id="kpi-errors" class="kpi-big">—</span>
             <div class="kpi-bar"><div id="kpi-bar-meta" class="kpi-bar-fill" style="width:0%"></div></div>
             <span id="kpi-err-detail" class="sub">—</span>
+            <span class="kpi-edit-hint"><span>Utilidades / último FB</span><span>⚙️ Editar</span></span>
           </div>
         </div>
 
         <div class="card">
           <div class="card-head">
             <h3>📈 Uso por Proveedor en el Tiempo (Run Chart)</h3>
-            <span class="muted small">Comparativa de llamadas: Groq vs Gemini vs Meta AI vs Local</span>
+            <span class="muted small">Comparativa dinámica de llamadas por proveedor</span>
           </div>
           <div class="chart-wrap">
             <svg id="providers-run-chart" viewBox="0 0 840 240" style="width:100%;height:auto;display:block;" role="img" aria-label="Gráfico de llamadas por proveedor en el tiempo"></svg>
           </div>
-          <div class="chart-legend">
+          <div id="providers-chart-legend" class="chart-legend">
             <span><span class="chart-dot" style="background:#3b82f6;"></span>Groq (gratis)</span>
             <span><span class="chart-dot" style="background:#f59e0b;"></span>Gemini (pago)</span>
             <span><span class="chart-dot" style="background:#a855f7;"></span>Meta AI Bridge</span>
@@ -1154,11 +1233,211 @@ export function renderMainDashboardHtml(params: {
     </main>
   </div>
 
+  <!-- MODAL 1: Editar límites de proveedores integrados (Groq / Gemini / Embeddings / Meta AI) -->
+  <div id="modal-builtin-limits" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-builtin-title">
+    <form id="form-builtin-limits" class="modal-box">
+      <div class="modal-head">
+        <h3 id="modal-builtin-title">Editar límites del proveedor</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-builtin-limits" aria-label="Cerrar">×</button>
+      </div>
+      <div class="modal-body">
+        <p id="modal-builtin-desc" class="muted small"></p>
+
+        <div id="builtin-sec-groq" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
+          <label class="field" for="mb-groq-cap">
+            <span>Tope diario de Groq (0 = sin tope)</span>
+            <input type="number" id="mb-groq-cap" min="0" max="50000" />
+          </label>
+        </div>
+
+        <div id="builtin-sec-gemini" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
+          <label class="toggle">
+            <input type="checkbox" id="mb-gem-enabled" />
+            <span>Permitir fallback automático a Gemini cuando falle Groq</span>
+          </label>
+          <div class="grid-2">
+            <label class="field" for="mb-gem-cap">
+              <span>Tope Gemini Chat / día</span>
+              <input type="number" id="mb-gem-cap" min="0" max="5000" />
+            </label>
+            <label class="field" for="mb-gem-emb-cap-alt">
+              <span>Tope Gemini Embeddings / día</span>
+              <input type="number" id="mb-gem-emb-cap-alt" min="0" max="5000" />
+            </label>
+          </div>
+          <div class="grid-2">
+            <label class="field" for="mb-gem-model">
+              <span>Modelo Gemini Chat</span>
+              <select id="mb-gem-model"></select>
+            </label>
+            <label class="field" for="mb-gem-fast-model">
+              <span>Modelo Gemini Rápido</span>
+              <select id="mb-gem-fast-model"></select>
+            </label>
+          </div>
+        </div>
+
+        <div id="builtin-sec-embeddings" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
+          <label class="field" for="mb-emb-provider">
+            <span>Método de Embeddings activo</span>
+            <select id="mb-emb-provider">
+              <option value="local">local — Hash español 256d ($0.00, 0 API)</option>
+              <option value="gemini">gemini — API Gemini (embeddings semánticos)</option>
+              <option value="fts_only">fts_only — Solo SQLite FTS5 ($0.00)</option>
+            </select>
+          </label>
+          <div class="grid-2">
+            <label class="field" for="mb-emb-cap">
+              <span>Tope Gemini Embeddings / día</span>
+              <input type="number" id="mb-emb-cap" min="0" max="5000" />
+            </label>
+            <label class="field" for="mb-emb-model">
+              <span>Modelo Gemini Embeddings</span>
+              <select id="mb-emb-model"></select>
+            </label>
+          </div>
+        </div>
+
+        <div id="builtin-sec-meta" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
+          <label class="toggle">
+            <input type="checkbox" id="mb-meta-util" />
+            <span>Usar Meta AI para utilidades cortas (saludo/noticias/cumples)</span>
+          </label>
+          <label class="toggle">
+            <input type="checkbox" id="mb-meta-chat" />
+            <span>Usar Meta AI como último fallback en chat grupal</span>
+          </label>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <span class="muted small">Se guarda en SQLite y se aplica en caliente.</span>
+        <div class="toolbar">
+          <button type="button" class="btn secondary small-btn" data-close-modal="modal-builtin-limits">Cancelar</button>
+          <button type="submit" class="btn small-btn">Guardar cambios</button>
+        </div>
+      </div>
+    </form>
+  </div>
+
+  <!-- MODAL 2: Agregar / Editar API personalizada dinámica -->
+  <div id="modal-custom-provider" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-custom-title">
+    <form id="form-custom-provider" class="modal-box">
+      <div class="modal-head">
+        <h3 id="modal-custom-title">Agregar nueva API</h3>
+        <button type="button" class="modal-close" data-close-modal="modal-custom-provider" aria-label="Cerrar">×</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="cp-id" />
+        <label class="field" for="cp-preset">
+          <span>Plantilla rápida (opcional)</span>
+          <select id="cp-preset">
+            <option value="">— Elegir preset para autocompletar —</option>
+            <option value="openrouter">OpenRouter (modelos gratis :free o pagos)</option>
+            <option value="cerebras">Cerebras (OpenAI-compatible ultra rápido)</option>
+            <option value="together">Together AI (OpenAI-compatible)</option>
+            <option value="mistral">Mistral AI (OpenAI-compatible)</option>
+            <option value="groq2">Groq (2da cuenta / respaldo gratis)</option>
+            <option value="cloudflare_flux">Cloudflare Workers AI (Flux Imágenes gratis)</option>
+            <option value="custom">Personalizada</option>
+          </select>
+        </label>
+
+        <div class="grid-2">
+          <label class="field" for="cp-name">
+            <span>Nombre visible</span>
+            <input type="text" id="cp-name" required minlength="2" maxlength="60" placeholder="Ej: OpenRouter Gratis" />
+          </label>
+          <label class="field" for="cp-color">
+            <span>Color en Run Chart</span>
+            <div class="color-row">
+              <input type="color" id="cp-color" value="#06b6d4" />
+              <span id="cp-color-hex" class="muted small">#06b6d4</span>
+            </div>
+          </label>
+        </div>
+
+        <div class="grid-2">
+          <label class="field" for="cp-kind">
+            <span>Protocolo / Tipo</span>
+            <select id="cp-kind">
+              <option value="openai_compatible">OpenAI-compatible (/chat/completions)</option>
+              <option value="cloudflare_image">Cloudflare Workers AI (Imágenes)</option>
+            </select>
+          </label>
+          <label class="field" for="cp-capability">
+            <span>Capacidad</span>
+            <select id="cp-capability">
+              <option value="chat">chat (fallback conversacional + router)</option>
+              <option value="image">image (generación de imágenes)</option>
+              <option value="embedding">embedding (vectores RAG)</option>
+            </select>
+          </label>
+        </div>
+
+        <label class="field" for="cp-url">
+          <span>Endpoint URL (https://)</span>
+          <input type="text" id="cp-url" required placeholder="https://openrouter.ai/api/v1/chat/completions" />
+        </label>
+
+        <label class="field" for="cp-key">
+          <span>API Key / Token <span id="cp-key-hint" class="muted small"></span></span>
+          <input type="password" id="cp-key" autocomplete="new-password" placeholder="Pegá tu API key (se guarda en SQLite y nunca se muestra)" />
+        </label>
+
+        <div class="grid-2">
+          <label class="field" for="cp-model">
+            <span>Modelo principal</span>
+            <input type="text" id="cp-model" required placeholder="meta-llama/llama-3.3-70b-instruct:free" />
+          </label>
+          <label class="field" for="cp-fast-model">
+            <span>Modelo rápido (opcional)</span>
+            <input type="text" id="cp-fast-model" placeholder="Opcional para JSON/router" />
+          </label>
+        </div>
+
+        <div class="grid-2">
+          <label class="field" for="cp-cap">
+            <span>Tope diario (0 = sin tope)</span>
+            <input type="number" id="cp-cap" min="0" max="100000" value="100" />
+          </label>
+          <label class="field" for="cp-priority">
+            <span>Prioridad (menor = antes)</span>
+            <input type="number" id="cp-priority" min="1" max="999" value="50" />
+          </label>
+        </div>
+
+        <div class="grid-2">
+          <label class="toggle">
+            <input type="checkbox" id="cp-enabled" checked />
+            <span>Habilitada en la cadena</span>
+          </label>
+          <label class="toggle">
+            <input type="checkbox" id="cp-paid" />
+            <span>Es API paga (usar después de gratis)</span>
+          </label>
+        </div>
+
+        <div id="cp-probe-result" class="probe-item hidden"></div>
+      </div>
+      <div class="modal-foot">
+        <div class="toolbar">
+          <button type="button" id="btn-cp-test" class="btn secondary small-btn hidden">Probar API</button>
+          <button type="button" id="btn-cp-delete" class="btn danger small-btn hidden">Eliminar</button>
+        </div>
+        <div class="toolbar">
+          <button type="button" class="btn secondary small-btn" data-close-modal="modal-custom-provider">Cancelar</button>
+          <button type="submit" class="btn small-btn">Guardar API</button>
+        </div>
+      </div>
+    </form>
+  </div>
+
   <script>
     const hasConfig = ${JSON.stringify(hasConfig)};
     const hasMetrics = ${JSON.stringify(hasMetrics)};
     const hasManagement = ${JSON.stringify(hasManagement)};
     const hasGroups = ${JSON.stringify(hasGroups)};
+    const hasCustomProviders = ${JSON.stringify(hasCustomProviders)};
 
     function escText(s) {
       const d = document.createElement('div');
@@ -1578,13 +1857,440 @@ export function renderMainDashboardHtml(params: {
       loadConfigAndModels(false);
     }
 
-    // --- View 3: AI Metrics ---
+    // --- View 3: AI Metrics + Clickable Limits Modals + Dynamic Multi-API Providers ---
     if (hasMetrics) {
+      let latestMetricsData = null;
+      let activeBuiltinKey = null;
+
+      function openModal(id) {
+        const el = document.getElementById(id);
+        if (el) el.classList.remove('hidden');
+      }
+      function closeModal(id) {
+        const el = document.getElementById(id);
+        if (el) el.classList.add('hidden');
+      }
+      document.querySelectorAll('[data-close-modal]').forEach(btn => {
+        btn.addEventListener('click', () => closeModal(btn.dataset.closeModal));
+      });
+      document.querySelectorAll('.modal-backdrop').forEach(bd => {
+        bd.addEventListener('click', (e) => {
+          if (e.target === bd) bd.classList.add('hidden');
+        });
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          document.querySelectorAll('.modal-backdrop').forEach(bd => bd.classList.add('hidden'));
+        }
+      });
+
+      function copySelectOptions(sourceId, targetId, selectedValue) {
+        const target = document.getElementById(targetId);
+        if (!target) return;
+        const source = document.getElementById(sourceId);
+        const vals = source ? Array.from(source.options).map(o => o.value) : [];
+        const list = Array.from(new Set([...vals, selectedValue].filter(Boolean)));
+        target.innerHTML = '';
+        for (const v of list) {
+          const opt = document.createElement('option');
+          opt.value = v;
+          opt.textContent = v;
+          if (v === selectedValue) opt.selected = true;
+          target.appendChild(opt);
+        }
+      }
+
+      async function openBuiltinModal(kind) {
+        if (!hasConfig) {
+          showToast('Configuración en vivo no habilitada', 'warn');
+          return;
+        }
+        activeBuiltinKey = kind;
+        let cfg = {};
+        try {
+          const res = await fetch('/api/config', { headers: { Accept: 'application/json' } });
+          if (res.ok) cfg = await res.json();
+        } catch {}
+
+        const sections = ['groq', 'gemini', 'embeddings', 'meta'];
+        sections.forEach(s => {
+          const el = document.getElementById('builtin-sec-' + s);
+          if (!el) return;
+          el.classList.toggle('hidden', s !== kind);
+          el.style.display = s === kind ? 'flex' : 'none';
+        });
+
+        const titleEl = document.getElementById('modal-builtin-title');
+        const descEl = document.getElementById('modal-builtin-desc');
+        if (kind === 'groq') {
+          titleEl.textContent = 'Límites de Groq (Primario Gratis)';
+          descEl.textContent = 'Configurá cuántas llamadas diarias puede usar Groq antes de saltar a las APIs de fallback.';
+          document.getElementById('mb-groq-cap').value = cfg.groqDailyMaxCalls ?? 0;
+        } else if (kind === 'gemini') {
+          titleEl.textContent = 'Límites de Gemini Chat (API Paga)';
+          descEl.textContent = 'Controlá el tope diario para resguardar tu saldo de Google AI Studio y elegí los modelos.';
+          document.getElementById('mb-gem-enabled').checked = Boolean(cfg.geminiFallbackEnabled);
+          document.getElementById('mb-gem-cap').value = cfg.geminiDailyMaxCalls ?? 25;
+          document.getElementById('mb-gem-emb-cap-alt').value = cfg.geminiEmbedDailyMaxCalls ?? 50;
+          copySelectOptions('geminiModel', 'mb-gem-model', cfg.geminiModel);
+          copySelectOptions('geminiFastModel', 'mb-gem-fast-model', cfg.geminiFastModel);
+        } else if (kind === 'embeddings') {
+          titleEl.textContent = 'Límites de Embeddings RAG';
+          descEl.textContent = 'Alterná entre Local ($0), Gemini (pago) o FTS5 sin perder recuerdos guardados.';
+          document.getElementById('mb-emb-provider').value = cfg.embeddingProvider || 'local';
+          document.getElementById('mb-emb-cap').value = cfg.geminiEmbedDailyMaxCalls ?? 50;
+          copySelectOptions('geminiEmbeddingModel', 'mb-emb-model', cfg.geminiEmbeddingModel);
+        } else if (kind === 'meta') {
+          titleEl.textContent = 'Configuración de Meta AI Bridge';
+          descEl.textContent = 'Decidí si Meta AI atiende utilidades cortas o actúa como último fallback.';
+          document.getElementById('mb-meta-util').checked = Boolean(cfg.metaUtilityTasksEnabled);
+          document.getElementById('mb-meta-chat').checked = Boolean(cfg.metaFallbackChatEnabled);
+        }
+        openModal('modal-builtin-limits');
+      }
+
+      document.querySelectorAll('[data-edit-builtin]').forEach(card => {
+        card.addEventListener('click', () => openBuiltinModal(card.dataset.editBuiltin));
+        card.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            openBuiltinModal(card.dataset.editBuiltin);
+          }
+        });
+      });
+
+      const builtinForm = document.getElementById('form-builtin-limits');
+      if (builtinForm) {
+        builtinForm.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const patch = {};
+          if (activeBuiltinKey === 'groq') {
+            patch.groqDailyMaxCalls = Number(document.getElementById('mb-groq-cap').value);
+          } else if (activeBuiltinKey === 'gemini') {
+            patch.geminiFallbackEnabled = document.getElementById('mb-gem-enabled').checked;
+            patch.geminiDailyMaxCalls = Number(document.getElementById('mb-gem-cap').value);
+            patch.geminiEmbedDailyMaxCalls = Number(document.getElementById('mb-gem-emb-cap-alt').value);
+            const gm = document.getElementById('mb-gem-model').value;
+            const gfm = document.getElementById('mb-gem-fast-model').value;
+            if (gm) patch.geminiModel = gm;
+            if (gfm) patch.geminiFastModel = gfm;
+          } else if (activeBuiltinKey === 'embeddings') {
+            patch.embeddingProvider = document.getElementById('mb-emb-provider').value;
+            patch.geminiEmbedDailyMaxCalls = Number(document.getElementById('mb-emb-cap').value);
+            const gemEmb = document.getElementById('mb-emb-model').value;
+            if (gemEmb) patch.geminiEmbeddingModel = gemEmb;
+          } else if (activeBuiltinKey === 'meta') {
+            patch.metaUtilityTasksEnabled = document.getElementById('mb-meta-util').checked;
+            patch.metaFallbackChatEnabled = document.getElementById('mb-meta-chat').checked;
+          }
+          try {
+            const res = await fetch('/api/config', {
+              method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+              body: JSON.stringify(patch)
+            });
+            const data = await res.json();
+            if (res.ok) {
+              closeModal('modal-builtin-limits');
+              showToast('Límites actualizados y aplicados en caliente', 'ok');
+              // Sync Modelos IA y RAG inputs if present
+              const syncMap = {
+                groqDailyMaxCalls: 'groqDailyMaxCalls',
+                geminiDailyMaxCalls: 'geminiDailyMaxCalls',
+                geminiEmbedDailyMaxCalls: 'geminiEmbedDailyMaxCalls',
+                embeddingProvider: 'embeddingProvider',
+                geminiModel: 'geminiModel',
+                geminiFastModel: 'geminiFastModel',
+                geminiEmbeddingModel: 'geminiEmbeddingModel'
+              };
+              Object.entries(syncMap).forEach(([k, id]) => {
+                if (patch[k] !== undefined && document.getElementById(id)) {
+                  document.getElementById(id).value = patch[k];
+                }
+              });
+              if (patch.geminiFallbackEnabled !== undefined && document.getElementById('geminiFallbackEnabled')) {
+                document.getElementById('geminiFallbackEnabled').checked = patch.geminiFallbackEnabled;
+              }
+              if (patch.metaUtilityTasksEnabled !== undefined && document.getElementById('metaUtilityTasksEnabled')) {
+                document.getElementById('metaUtilityTasksEnabled').checked = patch.metaUtilityTasksEnabled;
+              }
+              if (patch.metaFallbackChatEnabled !== undefined && document.getElementById('metaFallbackChatEnabled')) {
+                document.getElementById('metaFallbackChatEnabled').checked = patch.metaFallbackChatEnabled;
+              }
+              loadAiMetrics();
+              pollStatus();
+            } else {
+              showToast('Error: ' + (data.error || 'no se pudo guardar'), 'err');
+            }
+          } catch {
+            showToast('Error de red guardando límites', 'err');
+          }
+        });
+      }
+
+      // Custom Multi-API Provider Modal
+      const PROVIDER_PRESETS = {
+        openrouter: {
+          name: 'OpenRouter Gratis',
+          kind: 'openai_compatible',
+          capability: 'chat',
+          baseUrl: 'https://openrouter.ai/api/v1/chat/completions',
+          model: 'meta-llama/llama-3.3-70b-instruct:free',
+          fastModel: '',
+          dailyMaxCalls: 150,
+          priority: 20,
+          isPaid: false,
+          color: '#06b6d4'
+        },
+        cerebras: {
+          name: 'Cerebras',
+          kind: 'openai_compatible',
+          capability: 'chat',
+          baseUrl: 'https://api.cerebras.ai/v1/chat/completions',
+          model: 'llama-3.3-70b',
+          fastModel: 'llama3.1-8b',
+          dailyMaxCalls: 300,
+          priority: 15,
+          isPaid: false,
+          color: '#ec4899'
+        },
+        together: {
+          name: 'Together AI',
+          kind: 'openai_compatible',
+          capability: 'chat',
+          baseUrl: 'https://api.together.xyz/v1/chat/completions',
+          model: 'meta-llama/Llama-3.3-70B-Instruct-Turbo-Free',
+          fastModel: '',
+          dailyMaxCalls: 100,
+          priority: 30,
+          isPaid: false,
+          color: '#14b8a6'
+        },
+        mistral: {
+          name: 'Mistral AI',
+          kind: 'openai_compatible',
+          capability: 'chat',
+          baseUrl: 'https://api.mistral.ai/v1/chat/completions',
+          model: 'mistral-small-latest',
+          fastModel: 'mistral-small-latest',
+          dailyMaxCalls: 200,
+          priority: 25,
+          isPaid: false,
+          color: '#f97316'
+        },
+        groq2: {
+          name: 'Groq Respaldo',
+          kind: 'openai_compatible',
+          capability: 'chat',
+          baseUrl: 'https://api.groq.com/openai/v1/chat/completions',
+          model: 'qwen/qwen3.8-27b',
+          fastModel: 'qwen/qwen3.8-27b',
+          dailyMaxCalls: 0,
+          priority: 10,
+          isPaid: false,
+          color: '#60a5fa'
+        },
+        cloudflare_flux: {
+          name: 'Cloudflare Flux Imágenes',
+          kind: 'cloudflare_image',
+          capability: 'image',
+          baseUrl: 'https://api.cloudflare.com/client/v4/accounts/TU_ACCOUNT_ID/ai/run/@cf/black-forest-labs/flux-1-schnell',
+          model: '@cf/black-forest-labs/flux-1-schnell',
+          fastModel: '',
+          dailyMaxCalls: 40,
+          priority: 40,
+          isPaid: false,
+          color: '#fb923c'
+        },
+        custom: {
+          name: '',
+          kind: 'openai_compatible',
+          capability: 'chat',
+          baseUrl: 'https://',
+          model: '',
+          fastModel: '',
+          dailyMaxCalls: 100,
+          priority: 50,
+          isPaid: false,
+          color: '#06b6d4'
+        }
+      };
+
+      const cpColor = document.getElementById('cp-color');
+      const cpColorHex = document.getElementById('cp-color-hex');
+      if (cpColor && cpColorHex) {
+        cpColor.addEventListener('input', () => { cpColorHex.textContent = cpColor.value; });
+      }
+      const cpPreset = document.getElementById('cp-preset');
+      if (cpPreset) {
+        cpPreset.addEventListener('change', () => {
+          const p = PROVIDER_PRESETS[cpPreset.value];
+          if (!p) return;
+          document.getElementById('cp-name').value = p.name;
+          document.getElementById('cp-kind').value = p.kind;
+          document.getElementById('cp-capability').value = p.capability;
+          document.getElementById('cp-url').value = p.baseUrl;
+          document.getElementById('cp-model').value = p.model;
+          document.getElementById('cp-fast-model').value = p.fastModel;
+          document.getElementById('cp-cap').value = p.dailyMaxCalls;
+          document.getElementById('cp-priority').value = p.priority;
+          document.getElementById('cp-paid').checked = p.isPaid;
+          cpColor.value = p.color;
+          cpColorHex.textContent = p.color;
+        });
+      }
+
+      function openCustomProviderModal(rec) {
+        const probeEl = document.getElementById('cp-probe-result');
+        probeEl.classList.add('hidden');
+        probeEl.className = 'probe-item hidden';
+        const btnTest = document.getElementById('btn-cp-test');
+        const btnDel = document.getElementById('btn-cp-delete');
+        const keyHint = document.getElementById('cp-key-hint');
+        document.getElementById('cp-preset').value = '';
+        document.getElementById('cp-key').value = '';
+
+        if (rec) {
+          document.getElementById('modal-custom-title').textContent = 'Editar API: ' + rec.name;
+          document.getElementById('cp-id').value = rec.id;
+          document.getElementById('cp-name').value = rec.name;
+          document.getElementById('cp-kind').value = rec.kind;
+          document.getElementById('cp-capability').value = rec.capability;
+          document.getElementById('cp-url').value = rec.baseUrl;
+          document.getElementById('cp-model').value = rec.model;
+          document.getElementById('cp-fast-model').value = rec.fastModel || '';
+          document.getElementById('cp-cap').value = rec.dailyMaxCalls;
+          document.getElementById('cp-priority').value = rec.priority;
+          document.getElementById('cp-enabled').checked = Boolean(rec.enabled);
+          document.getElementById('cp-paid').checked = Boolean(rec.isPaid);
+          cpColor.value = rec.color || '#06b6d4';
+          cpColorHex.textContent = rec.color || '#06b6d4';
+          keyHint.textContent = rec.hasApiKey ? ('(guardada: ' + rec.apiKeyPreview + ' — dejá vacío para conservar)') : '(sin key cargada)';
+          btnTest.classList.remove('hidden');
+          btnDel.classList.remove('hidden');
+        } else {
+          document.getElementById('modal-custom-title').textContent = 'Agregar nueva API';
+          document.getElementById('cp-id').value = '';
+          document.getElementById('cp-name').value = '';
+          document.getElementById('cp-kind').value = 'openai_compatible';
+          document.getElementById('cp-capability').value = 'chat';
+          document.getElementById('cp-url').value = '';
+          document.getElementById('cp-model').value = '';
+          document.getElementById('cp-fast-model').value = '';
+          document.getElementById('cp-cap').value = 100;
+          document.getElementById('cp-priority').value = 30;
+          document.getElementById('cp-enabled').checked = true;
+          document.getElementById('cp-paid').checked = false;
+          cpColor.value = '#06b6d4';
+          cpColorHex.textContent = '#06b6d4';
+          keyHint.textContent = '(requerida para activar)';
+          btnTest.classList.add('hidden');
+          btnDel.classList.add('hidden');
+        }
+        openModal('modal-custom-provider');
+      }
+
+      const btnAddApi = document.getElementById('btn-open-add-api');
+      if (btnAddApi) {
+        btnAddApi.addEventListener('click', () => openCustomProviderModal(null));
+      }
+
+      const customForm = document.getElementById('form-custom-provider');
+      if (customForm) {
+        customForm.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const idVal = document.getElementById('cp-id').value.trim();
+          const keyVal = document.getElementById('cp-key').value.trim();
+          const payload = {
+            name: document.getElementById('cp-name').value.trim(),
+            kind: document.getElementById('cp-kind').value,
+            capability: document.getElementById('cp-capability').value,
+            baseUrl: document.getElementById('cp-url').value.trim(),
+            model: document.getElementById('cp-model').value.trim(),
+            fastModel: document.getElementById('cp-fast-model').value.trim() || null,
+            dailyMaxCalls: Number(document.getElementById('cp-cap').value),
+            priority: Number(document.getElementById('cp-priority').value),
+            enabled: document.getElementById('cp-enabled').checked,
+            isPaid: document.getElementById('cp-paid').checked,
+            color: document.getElementById('cp-color').value
+          };
+          if (idVal) payload.id = idVal;
+          if (keyVal) payload.apiKey = keyVal;
+
+          try {
+            const res = await fetch('/api/providers', {
+              method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+              body: JSON.stringify(payload)
+            });
+            const data = await res.json();
+            if (res.ok) {
+              closeModal('modal-custom-provider');
+              showToast(idVal ? 'API actualizada en caliente' : 'Nueva API agregada al panel', 'ok');
+              loadAiMetrics();
+              pollStatus();
+            } else {
+              showToast('Error: ' + (data.error || 'datos inválidos'), 'err');
+            }
+          } catch {
+            showToast('Error de red guardando API', 'err');
+          }
+        });
+      }
+
+      const btnCpTest = document.getElementById('btn-cp-test');
+      if (btnCpTest) {
+        btnCpTest.addEventListener('click', async () => {
+          const id = document.getElementById('cp-id').value.trim();
+          if (!id) return;
+          const probeEl = document.getElementById('cp-probe-result');
+          btnCpTest.disabled = true;
+          probeEl.className = 'probe-item';
+          probeEl.textContent = 'Probando conexión...';
+          try {
+            const res = await fetch('/api/providers/test', {
+              method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+              body: JSON.stringify({ id })
+            });
+            const data = await res.json();
+            const r = data.result || {};
+            probeEl.className = 'probe-item ' + (r.ok ? 'probe-ok' : 'probe-err');
+            probeEl.textContent = (r.ok ? '✅ ' : '❌ ') + (r.name || id) + ' (' + (r.latencyMs ?? 0) + 'ms) — ' + (r.ok ? (r.detail || 'OK') : (r.error || 'Error'));
+          } catch {
+            probeEl.className = 'probe-item probe-err';
+            probeEl.textContent = '❌ Error de red probando la API.';
+          } finally {
+            btnCpTest.disabled = false;
+          }
+        });
+      }
+
+      const btnCpDel = document.getElementById('btn-cp-delete');
+      if (btnCpDel) {
+        btnCpDel.addEventListener('click', async () => {
+          const id = document.getElementById('cp-id').value.trim();
+          const name = document.getElementById('cp-name').value.trim();
+          if (!id) return;
+          if (!confirm('¿Eliminar la API "' + name + '"?')) return;
+          try {
+            const res = await fetch('/api/providers?id=' + encodeURIComponent(id), { method: 'DELETE' });
+            if (res.ok) {
+              closeModal('modal-custom-provider');
+              showToast('API eliminada', 'ok');
+              loadAiMetrics();
+              pollStatus();
+            } else {
+              showToast('No se pudo eliminar la API', 'err');
+            }
+          } catch {
+            showToast('Error de red eliminando API', 'err');
+          }
+        });
+      }
+
       function applyKpiState(cardId, badgeId, barId, state, pct, labelText) {
         const card = document.getElementById(cardId);
         const badge = document.getElementById(badgeId);
         const bar = document.getElementById(barId);
-        if (card) card.className = 'kpi-card kpi-' + state;
+        if (card) card.className = 'kpi-card kpi-' + state + ' clickable';
         const badgeMap = { green: 'ok', yellow: 'warn', red: 'err', black: 'neutral' };
         if (badge) {
           badge.className = 'badge ' + (badgeMap[state] || 'neutral');
@@ -1618,10 +2324,27 @@ export function renderMainDashboardHtml(params: {
         return { state: 'green', label: 'Sano', pct: used > 0 ? Math.min(35, 10 + used) : 0 };
       }
 
-      function renderRunChart(series) {
+      function renderRunChart(series, customProviders) {
         const svg = document.getElementById('providers-run-chart');
         if (!svg) return;
         const list = Array.isArray(series) ? series : [];
+        const customList = Array.isArray(customProviders) ? customProviders : [];
+
+        const legendEl = document.getElementById('providers-chart-legend');
+        if (legendEl) {
+          const baseLegend = [
+            { color: '#3b82f6', label: 'Groq (gratis)' },
+            { color: '#f59e0b', label: 'Gemini (pago)' },
+            { color: '#a855f7', label: 'Meta AI Bridge' },
+            { color: '#22c55e', label: 'Embeddings Local' }
+          ];
+          const extraLegend = customList.map(cp => ({ color: cp.color || '#06b6d4', label: cp.name + (cp.isPaid ? ' (paga)' : ' (gratis)') }));
+          extraLegend.push({ color: '#ef4444', label: 'Fallbacks' });
+          legendEl.innerHTML = [...baseLegend, ...extraLegend]
+            .map(item => '<span><span class="chart-dot" style="background:' + escText(item.color) + ';"></span>' + escText(item.label) + '</span>')
+            .join('');
+        }
+
         if (list.length === 0) {
           svg.innerHTML = '<text x="420" y="120" fill="#94a3b8" text-anchor="middle" font-size="14">Sin datos todavía en este rango</text>';
           return;
@@ -1629,10 +2352,15 @@ export function renderMainDashboardHtml(params: {
         const W = 840, H = 240, PL = 42, PR = 18, PT = 16, PB = 34;
         const plotW = W - PL - PR;
         const plotH = H - PT - PB;
-        const maxVal = Math.max(
-          4,
-          ...list.flatMap(b => [b.groq || 0, b.gemini || 0, b.meta_ai || 0, b.local || 0, b.fallbacks || 0])
-        );
+        const allVals = list.flatMap(b => [
+          b.groq || 0,
+          b.gemini || 0,
+          b.meta_ai || 0,
+          b.local || 0,
+          b.fallbacks || 0,
+          ...customList.map(cp => (b.byProvider && b.byProvider[cp.id]) || 0)
+        ]);
+        const maxVal = Math.max(4, ...allVals);
         const xAt = (i) => PL + (list.length === 1 ? plotW / 2 : (i / (list.length - 1)) * plotW);
         const yAt = (v) => PT + plotH - (v / maxVal) * plotH;
 
@@ -1651,18 +2379,23 @@ export function renderMainDashboardHtml(params: {
         });
 
         const seriesDefs = [
-          { key: 'local', color: '#22c55e', name: 'Local' },
-          { key: 'meta_ai', color: '#a855f7', name: 'Meta AI' },
-          { key: 'gemini', color: '#f59e0b', name: 'Gemini' },
-          { key: 'groq', color: '#3b82f6', name: 'Groq' }
+          { get: (b) => b.local || 0, color: '#22c55e', name: 'Local' },
+          { get: (b) => b.meta_ai || 0, color: '#a855f7', name: 'Meta AI' },
+          ...customList.map(cp => ({
+            get: (b) => (b.byProvider && b.byProvider[cp.id]) || 0,
+            color: cp.color || '#06b6d4',
+            name: cp.name
+          })),
+          { get: (b) => b.gemini || 0, color: '#f59e0b', name: 'Gemini' },
+          { get: (b) => b.groq || 0, color: '#3b82f6', name: 'Groq' }
         ];
         for (const sd of seriesDefs) {
-          const pts = list.map((b, i) => xAt(i).toFixed(1) + ',' + yAt(b[sd.key] || 0).toFixed(1)).join(' ');
-          out.push('<polyline fill="none" stroke="' + sd.color + '" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="' + pts + '" />');
+          const pts = list.map((b, i) => xAt(i).toFixed(1) + ',' + yAt(sd.get(b)).toFixed(1)).join(' ');
+          out.push('<polyline fill="none" stroke="' + escText(sd.color) + '" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="' + pts + '" />');
           list.forEach((b, i) => {
-            const v = b[sd.key] || 0;
+            const v = sd.get(b);
             if (v > 0 || list.length <= 12) {
-              out.push('<circle cx="' + xAt(i).toFixed(1) + '" cy="' + yAt(v).toFixed(1) + '" r="3.4" fill="' + sd.color + '"><title>' + escText(b.label + ' · ' + sd.name + ': ' + v) + '</title></circle>');
+              out.push('<circle cx="' + xAt(i).toFixed(1) + '" cy="' + yAt(v).toFixed(1) + '" r="3.4" fill="' + escText(sd.color) + '"><title>' + escText(b.label + ' · ' + sd.name + ': ' + v) + '</title></circle>');
             }
           });
         }
@@ -1674,6 +2407,48 @@ export function renderMainDashboardHtml(params: {
         svg.innerHTML = out.join('');
       }
 
+      function renderCustomProviderCards(customProviders, byP) {
+        const grid = document.getElementById('kpi-grid');
+        if (!grid) return;
+        grid.querySelectorAll('.kpi-custom-card').forEach(n => n.remove());
+        const list = Array.isArray(customProviders) ? customProviders : [];
+        const badgeMap = { green: 'ok', yellow: 'warn', red: 'err', black: 'neutral', muted: 'neutral' };
+        const barColorMap = { green: '#22c55e', yellow: '#eab308', red: '#ef4444', black: '#64748b', muted: '#475569' };
+
+        for (const cp of list) {
+          const stats = (byP && byP[cp.id]) || { calls: 0, errorCalls: 0, fallbackCalls: 0, totalTokens: 0, avgLatencyMs: 0 };
+          const used = cp.todayCalls ?? stats.calls ?? 0;
+          const cap = cp.dailyMaxCalls ?? 0;
+          let st = cp.enabled
+            ? computeCapState(used, cap, (stats.fallbackCalls || 0) > 0, (stats.errorCalls || 0) > 0)
+            : { state: 'muted', label: 'Pausada', pct: 0 };
+          const card = document.createElement('div');
+          card.className = 'kpi-card kpi-' + st.state + ' clickable kpi-custom-card';
+          card.setAttribute('role', 'button');
+          card.setAttribute('tabindex', '0');
+          card.setAttribute('aria-label', 'Editar API ' + cp.name);
+          const badgeExtraStyle = st.state === 'black' ? ' style="background:#000;color:#f8fafc;border:1px solid #64748b;"' : '';
+          const barW = Math.max(0, Math.min(100, st.pct));
+          const capText = cap > 0 ? (' / ' + cap) : ' hoy';
+          const tierTag = cp.isPaid ? 'Paga' : 'Gratis';
+          const metaLine = (cap > 0 ? '' : 'Sin tope · ') + (stats.totalTokens || 0) + ' tok · ' + (stats.avgLatencyMs || 0) + 'ms';
+          card.innerHTML =
+            '<div class="kpi-top"><span class="kpi-title"><span class="chart-dot" style="background:' + escText(cp.color || '#06b6d4') + ';"></span>' + escText(cp.name) + ' · ' + escText(cp.capability) + '</span><span class="badge ' + (badgeMap[st.state] || 'neutral') + '"' + badgeExtraStyle + '>' + escText(st.label) + '</span></div>' +
+            '<span class="kpi-big">' + used + capText + '</span>' +
+            '<div class="kpi-bar"><div class="kpi-bar-fill" style="width:' + barW + '%;background:' + (barColorMap[st.state] || '#22c55e') + ';"></div></div>' +
+            '<span class="sub">' + escText(metaLine) + '</span>' +
+            '<span class="kpi-edit-hint"><span>' + escText(tierTag + ' · P' + cp.priority) + '</span><span>⚙️ Editar</span></span>';
+          card.addEventListener('click', () => openCustomProviderModal(cp));
+          card.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              openCustomProviderModal(cp);
+            }
+          });
+          grid.appendChild(card);
+        }
+      }
+
       async function loadAiMetrics() {
         const range = document.getElementById('metrics-range').value;
         const onlyIssues = document.getElementById('metrics-only-issues').checked ? '1' : '0';
@@ -1681,6 +2456,7 @@ export function renderMainDashboardHtml(params: {
           const res = await fetch('/api/ai-metrics?range=' + encodeURIComponent(range) + '&onlyIssues=' + onlyIssues, { headers: { Accept: 'application/json' } });
           if (!res.ok) return;
           const d = await res.json();
+          latestMetricsData = d;
           const s = d.summary || {};
           const byP = s.byProvider || {};
           const groq = byP.groq || { calls: 0, errorCalls: 0, fallbackCalls: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0, avgLatencyMs: 0 };
@@ -1731,7 +2507,8 @@ export function renderMainDashboardHtml(params: {
           document.getElementById('kpi-errors').textContent = totalFb + ' FB · ' + (meta.calls || 0) + ' Meta';
           document.getElementById('kpi-err-detail').textContent = '429: ' + (totals.rateLimitCalls ?? 0) + ' · timeout: ' + (totals.timeoutCalls ?? 0) + ' · cap: ' + (totals.budgetCapCalls ?? 0);
 
-          renderRunChart(d.timeSeries || []);
+          renderCustomProviderCards(d.customProviders || [], byP);
+          renderRunChart(d.timeSeries || [], d.customProviders || []);
 
           const taskEntries = Object.entries(s.byTask || {});
           document.getElementById('metrics-tasks-body').innerHTML = taskEntries.length === 0

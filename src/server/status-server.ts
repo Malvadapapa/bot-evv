@@ -3,6 +3,10 @@ import crypto from 'node:crypto';
 import QRCode from 'qrcode';
 import { z } from 'zod';
 import type { ModelCatalogResult } from '../services/model-catalog.service.js';
+import type {
+  PublicCustomAIProvider,
+  UpsertCustomProviderInput
+} from '../database/repositories/custom-provider.repository.js';
 import {
   formatDuration,
   formatTimestampCordoba,
@@ -155,6 +159,12 @@ export interface StatusServerConfig {
   syncEmbeddings?: (
     target: 'local' | 'gemini'
   ) => Promise<{ updated: number; total: number; remainingMissing: number }>;
+  listCustomProviders?: () => PublicCustomAIProvider[];
+  upsertCustomProvider?: (
+    input: UpsertCustomProviderInput
+  ) => PublicCustomAIProvider | Promise<PublicCustomAIProvider>;
+  deleteCustomProvider?: (id: string) => boolean | Promise<boolean>;
+  testCustomProvider?: (id: string) => Promise<ModelProbeResult>;
 }
 
 const configPatchSchema = z
@@ -217,6 +227,55 @@ const groupPauseSchema = z.object({
 
 const pairPhoneSchema = z.object({
   phoneNumber: z.string().min(8).max(24)
+});
+
+const RESERVED_PROVIDER_IDS = new Set(['groq', 'gemini', 'meta_ai', 'local']);
+
+function isSafeProviderUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:') return true;
+    if (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+const customProviderSchema = z.object({
+  id: z
+    .string()
+    .trim()
+    .regex(/^[a-z0-9_-]{2,40}$/i, 'ID inválido')
+    .refine((v) => !RESERVED_PROVIDER_IDS.has(v.toLowerCase()), 'ID reservado por el sistema')
+    .optional(),
+  name: z.string().trim().min(2).max(60),
+  kind: z.enum(['openai_compatible', 'cloudflare_image']),
+  capability: z.enum(['chat', 'image', 'embedding']),
+  baseUrl: z
+    .string()
+    .trim()
+    .min(8)
+    .max(400)
+    .refine(isSafeProviderUrl, 'La URL debe usar https:// (o http://localhost)'),
+  apiKey: z.string().max(500).optional(),
+  model: z.string().trim().min(1).max(140),
+  fastModel: z.string().trim().max(140).nullable().optional(),
+  dailyMaxCalls: z.number().int().min(0).max(100000),
+  priority: z.number().int().min(1).max(999),
+  isPaid: z.boolean(),
+  enabled: z.boolean(),
+  color: z
+    .string()
+    .trim()
+    .regex(/^#[0-9a-f]{6}$/i)
+    .optional()
+    .default('#06b6d4')
 });
 
 const COOKIE_NAME = 'mequetrefe_dash';
@@ -442,7 +501,8 @@ export class StatusServer {
           this.config.listMemories
       ),
       hasGroups: Boolean(this.config.listGroups && this.config.setGroupPaused),
-      hasPairing: Boolean(this.config.onRequestPairingCode)
+      hasPairing: Boolean(this.config.onRequestPairingCode),
+      hasCustomProviders: Boolean(this.config.listCustomProviders && this.config.upsertCustomProvider)
     });
   }
 
@@ -596,6 +656,57 @@ export class StatusServer {
       const onlyIssues =
         url.searchParams.get('onlyIssues') === '1' || url.searchParams.get('onlyIssues') === 'true';
       return this.sendJson(res, 200, this.config.getAiMetrics({ range, onlyIssues }));
+    }
+
+    // --- API: Dynamic Custom AI Providers ---
+    if (pathname === '/api/providers') {
+      if (method === 'GET') {
+        if (!this.config.listCustomProviders) return this.sendJson(res, 404, { error: 'Not configured' });
+        return this.sendJson(res, 200, { providers: this.config.listCustomProviders() });
+      }
+      if (method === 'POST') {
+        if (!this.config.upsertCustomProvider) return this.sendJson(res, 404, { error: 'Not configured' });
+        let body: unknown;
+        try {
+          body = await this.readJsonBody(req);
+        } catch {
+          return this.sendJson(res, 400, { error: 'JSON inválido' });
+        }
+        const parsed = customProviderSchema.safeParse(body);
+        if (!parsed.success) {
+          return this.sendJson(res, 400, {
+            error: parsed.error.issues[0]?.message || 'Datos de proveedor inválidos',
+            details: parsed.error.flatten()
+          });
+        }
+        try {
+          const provider = await this.config.upsertCustomProvider(parsed.data);
+          return this.sendJson(res, 200, { ok: true, provider });
+        } catch (err: any) {
+          return this.sendJson(res, 400, { error: err?.message || 'No se pudo guardar la API' });
+        }
+      }
+      if (method === 'DELETE') {
+        if (!this.config.deleteCustomProvider) return this.sendJson(res, 404, { error: 'Not configured' });
+        const id = url.searchParams.get('id') || '';
+        if (!id) return this.sendJson(res, 400, { error: 'id requerido' });
+        const ok = await this.config.deleteCustomProvider(id);
+        return this.sendJson(res, 200, { ok });
+      }
+    }
+
+    if (method === 'POST' && pathname === '/api/providers/test') {
+      if (!this.config.testCustomProvider) return this.sendJson(res, 404, { error: 'Not configured' });
+      let body: any = {};
+      try {
+        body = await this.readJsonBody(req);
+      } catch {
+        return this.sendJson(res, 400, { error: 'JSON inválido' });
+      }
+      const id = typeof body?.id === 'string' ? body.id.trim() : '';
+      if (!id) return this.sendJson(res, 400, { error: 'id requerido' });
+      const result = await this.config.testCustomProvider(id);
+      return this.sendJson(res, 200, { ok: true, result });
     }
 
     // --- API: Tab 4 (Prompts, Participants, Birthdays, Aliases, Memories) ---

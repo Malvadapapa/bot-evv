@@ -4,6 +4,17 @@ Todas las novedades, mejoras y correcciones del bot de WhatsApp para grupos.
 
 ---
 
+## [v2.1.0] - 2026-12-23
+### ✨ Novedades y Mejoras
+- **Tarjetas clickeables de Observabilidad IA con modal de límites:** Al hacer click en las tarjetas de **Groq**, **Gemini Chat**, **Gemini Embeddings** o **Meta AI** se abre un modal para editar en caliente sus topes diarios, modelos y toggles.
+- **Registro dinámico Multi-API (`+ Agregar API`):** Nueva tabla SQLite `ai_custom_providers`, endpoints `/api/providers` y modal con plantillas rápidas (*OpenRouter*, *Cerebras*, *Together AI*, *Mistral AI*, *Groq respaldo*, *Cloudflare Workers AI Flux Imágenes* y *Personalizada*). Cada API nueva suma automáticamente su propia tarjeta semáforo en la grilla responsive y su línea de color en el **Run Chart**.
+- **Fallback gratuito primero:** Las APIs custom gratuitas de `chat` se ejecutan automáticamente tras Groq y antes de consumir Gemini pago, respetando sus topes diarios independientes.
+
+### 🔧 Correcciones y Seguridad
+- Enmascaramiento de `apiKey` en todos los endpoints HTTP, preservación de clave al editar dejando el campo vacío, validación estricta de URLs (`https://` o `http://localhost`) y scrub de claves en errores de telemetría.
+
+---
+
 ## [v2.0.4] - 2026-12-23
 ### ✨ Novedades y Mejoras
 - **Blindaje contra historial con prefijos rotos:** Los mensajes antiguos del bot en SQLite que quedaron apilados o truncados (ej. `[19:44] Mequetrefe: ... [19`) se limpian y omiten automáticamente antes de llamar a Groq o Gemini.

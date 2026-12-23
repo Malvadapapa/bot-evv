@@ -12,20 +12,34 @@ export interface ReleaseNote {
 }
 
 export const CURRENT_VERSION: ReleaseNote = {
-  version: '2.0.4',
+  version: '2.1.0',
   date: '23/12/2026',
-  title: 'Blindaje contra historial con prefijos rotos y protección de respuestas vacías',
+  title: 'Tarjetas clickeables de límites y soporte dinámico multi-API en el panel',
   broadcast: true,
   highlights: [
-    'Limpieza reforzada de historial antiguo en SQLite para que mensajes viejos con prefijos repetidos o truncados nunca confundan a Groq ni a Gemini'
+    'Las tarjetas de Observabilidad IA (Groq, Gemini Chat, Embeddings y Meta AI) ahora se pueden clickear para abrir un modal y editar sus límites diarios, modelos y toggles en caliente',
+    'Nuevo botón "+ Agregar API" para registrar dinámicamente proveedores extra (OpenRouter, Cerebras, Together, Mistral, Groq respaldo o Cloudflare Flux Imágenes) con su propia tarjeta semáforo y línea de color en el Run Chart',
+    'Los proveedores custom gratuitos se intentan automáticamente como fallback antes de consumir Gemini pago'
   ],
   fixes: [
-    'Se omiten turnos del bot que queden vacíos o con fragmentos truncados ("[19") tras limpiar prefijos "[HH:mm] Mequetrefe:"',
-    'Guardia adicional para impedir que Mequetrefe envíe un mensaje vacío a WhatsApp tras la limpieza'
+    'Grilla de tarjetas convertida a auto-fit responsive para acomodar cualquier cantidad de APIs sin romper el diseño',
+    'Las API keys se almacenan en SQLite, se enmascaran en las respuestas HTTP y se limpian automáticamente de los logs de errores'
   ]
 };
 
 export const CHANGELOG_HISTORY: ReleaseNote[] = [
+  {
+    version: '2.0.4',
+    date: '23/12/2026',
+    title: 'Blindaje contra historial con prefijos rotos y protección de respuestas vacías',
+    highlights: [
+      'Limpieza reforzada de historial antiguo en SQLite para que mensajes viejos con prefijos repetidos o truncados nunca confundan a Groq ni a Gemini'
+    ],
+    fixes: [
+      'Se omiten turnos del bot que queden vacíos o con fragmentos truncados ("[19") tras limpiar prefijos "[HH:mm] Mequetrefe:"',
+      'Guardia adicional para impedir que Mequetrefe envíe un mensaje vacío a WhatsApp tras la limpieza'
+    ]
+  },
   {
     version: '2.0.3',
     date: '23/12/2026',

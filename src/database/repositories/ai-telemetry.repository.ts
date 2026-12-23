@@ -10,7 +10,7 @@ export type AITaskType =
   | 'embedding'
   | 'probe';
 
-export type AIProviderId = 'groq' | 'gemini' | 'meta_ai' | 'local';
+export type AIProviderId = 'groq' | 'gemini' | 'meta_ai' | 'local' | (string & {});
 export type AIEventStatus = 'ok' | 'rate_limit' | 'timeout' | 'error' | 'budget_cap';
 
 export interface AITelemetryInput {
@@ -98,6 +98,7 @@ export interface AITelemetryTimeBucket {
   gemini: number;
   meta_ai: number;
   local: number;
+  byProvider: Record<string, number>;
   fallbacks: number;
   errors: number;
 }
@@ -421,6 +422,7 @@ export class AITelemetryRepository {
         gemini: 0,
         meta_ai: 0,
         local: 0,
+        byProvider: {},
         fallbacks: 0,
         errors: 0
       };
@@ -435,6 +437,7 @@ export class AITelemetryRepository {
       else if (r.provider === 'gemini') b.gemini++;
       else if (r.provider === 'meta_ai') b.meta_ai++;
       else if (r.provider === 'local') b.local++;
+      b.byProvider[r.provider] = (b.byProvider[r.provider] || 0) + 1;
       if (r.is_fallback) b.fallbacks++;
       if (r.status !== 'ok') b.errors++;
     }

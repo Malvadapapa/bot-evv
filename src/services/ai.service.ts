@@ -15,6 +15,7 @@ import type {
   AIEventStatus,
   AIProviderId
 } from '../database/repositories/ai-telemetry.repository.js';
+import type { CustomAIProviderRecord } from '../database/repositories/custom-provider.repository.js';
 import type { PromptConfigService } from './prompt-config.service.js';
 import { buildSystemPrompt, formatWhatsAppText } from '../config/character.js';
 import { extractJsonObject, isSilenceToken } from '../utils/chat-format.js';
@@ -95,6 +96,8 @@ export class AIService {
   private groqRetryDelayMs: number;
   private groqPausedUntil: number = 0;
   private maskError: (raw: string) => string;
+  private customProviders: CustomAIProviderRecord[] = [];
+  private customChatInstances: Map<string, ExternalLLMProvider> = new Map();
 
   constructor(config: AIServiceConfig) {
     this.metaProvider = config.metaProvider;
@@ -121,8 +124,34 @@ export class AIService {
     this.promptConfigService = service;
   }
 
+  public setCustomProviders(providers: CustomAIProviderRecord[]): void {
+    this.customProviders = [...providers].sort((a, b) => {
+      if (a.isPaid !== b.isPaid) return a.isPaid ? 1 : -1;
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      return a.createdAt - b.createdAt;
+    });
+    this.customChatInstances.clear();
+    for (const rec of this.customProviders) {
+      if (
+        rec.enabled &&
+        rec.capability === 'chat' &&
+        rec.kind === 'openai_compatible' &&
+        rec.apiKey.trim().length > 0
+      ) {
+        this.customChatInstances.set(
+          rec.id,
+          new ExternalLLMProvider('openrouter', rec.apiKey, rec.model, 20, rec.baseUrl, rec.name)
+        );
+      }
+    }
+  }
+
   public get hasExternalProvider(): boolean {
-    return Boolean(this.externalProvider?.isConfigured || this.geminiProvider?.isConfigured);
+    return Boolean(
+      this.externalProvider?.isConfigured ||
+        this.geminiProvider?.isConfigured ||
+        this.customChatInstances.size > 0
+    );
   }
 
   public get hasGeminiProvider(): boolean {
@@ -139,6 +168,11 @@ export class AIService {
 
   public getEmbeddingProviderMode(): EmbeddingProviderMode {
     return this.embeddingProvider;
+  }
+
+  public getTodayCallsForProvider(providerId: string): number {
+    if (!this.telemetryRepo) return 0;
+    return this.telemetryRepo.getProviderCallsSince(providerId, getStartOfTodayCordobaMs());
   }
 
   public getTodayGroqCalls(): number {
@@ -267,6 +301,45 @@ export class AIService {
     return true;
   }
 
+  private canUseCustomProvider(
+    rec: CustomAIProviderRecord,
+    task: AITaskType,
+    groupJid?: string | null
+  ): boolean {
+    if (!rec.enabled || !this.customChatInstances.has(rec.id)) return false;
+    if (rec.dailyMaxCalls > 0) {
+      const usedToday = this.getTodayCallsForProvider(rec.id);
+      if (usedToday >= rec.dailyMaxCalls) {
+        this.logTelemetry({
+          task,
+          provider: rec.id,
+          model: rec.model,
+          status: 'budget_cap',
+          isFallback: false,
+          fallbackFrom: 'custom_daily_cap_reached',
+          groupJid,
+          errorMessage: `Tope diario de ${rec.name} alcanzado (${usedToday}/${rec.dailyMaxCalls}).`
+        });
+        console.warn(
+          `🛡️ [AIService] Tope diario de ${rec.name} alcanzado (${usedToday}/${rec.dailyMaxCalls}).`
+        );
+        return false;
+      }
+    }
+    return true;
+  }
+
+  private scrubCustomKeys(raw: string): string {
+    let out = raw;
+    for (const rec of this.customProviders) {
+      const k = rec.apiKey.trim();
+      if (k.length >= 6 && out.includes(k)) {
+        out = out.split(k).join('[REDACTED_KEY]');
+      }
+    }
+    return out;
+  }
+
   private logTelemetry(params: {
     task: AITaskType;
     provider: AIProviderId;
@@ -283,7 +356,9 @@ export class AIService {
   }): void {
     this.telemetryRepo?.record({
       ...params,
-      errorMessage: params.errorMessage ? this.maskError(params.errorMessage) : null
+      errorMessage: params.errorMessage
+        ? this.scrubCustomKeys(this.maskError(params.errorMessage))
+        : null
     });
   }
 
@@ -548,7 +623,94 @@ export class AIService {
         .join(', ');
       labels.push(`${this.metaProvider.name} (${modes})`);
     }
+    for (const rec of this.customProviders) {
+      if (!rec.enabled) continue;
+      const used = this.getTodayCallsForProvider(rec.id);
+      const cap = rec.dailyMaxCalls > 0 ? `${used}/${rec.dailyMaxCalls} hoy` : `${used} hoy`;
+      const tier = rec.isPaid ? 'paga' : 'gratis';
+      labels.push(`${rec.name} [${rec.capability} · ${tier} · ${cap}]`);
+    }
     return labels;
+  }
+
+  public async testCustomProvider(rec: CustomAIProviderRecord): Promise<{
+    name: string;
+    ok: boolean;
+    latencyMs: number;
+    detail?: string;
+    error?: string;
+  }> {
+    const t0 = Date.now();
+    if (rec.kind === 'cloudflare_image') {
+      const latencyMs = Date.now() - t0;
+      if (!rec.apiKey.trim()) {
+        return { name: rec.name, ok: false, latencyMs, error: 'Falta configurar el API Token.' };
+      }
+      if (/TU_ACCOUNT_ID|YOUR_ACCOUNT_ID/i.test(rec.baseUrl)) {
+        return {
+          name: rec.name,
+          ok: false,
+          latencyMs,
+          error: 'Reemplazá TU_ACCOUNT_ID en la URL con tu Account ID real de Cloudflare.'
+        };
+      }
+      return {
+        name: rec.name,
+        ok: true,
+        latencyMs,
+        detail: 'Configuración lista para imágenes (no consume Neurons al validar)'
+      };
+    }
+
+    if (!rec.apiKey.trim()) {
+      return { name: rec.name, ok: false, latencyMs: 0, error: 'Falta API key.' };
+    }
+
+    const tempProvider = new ExternalLLMProvider(
+      'openrouter',
+      rec.apiKey,
+      rec.model,
+      20,
+      rec.baseUrl,
+      rec.name
+    );
+    try {
+      const out = await tempProvider.generateReplyWithMeta('Respondé solo: OK', [], {
+        systemPrompt: 'Respondé OK.',
+        maxTokens: 16,
+        temperature: 0,
+        timeoutMs: 12000
+      });
+      const latencyMs = Date.now() - t0;
+      this.logTelemetry({
+        task: 'probe',
+        provider: rec.id,
+        model: rec.model,
+        status: 'ok',
+        promptTokens: out.usage.promptTokens,
+        completionTokens: out.usage.completionTokens,
+        totalTokens: out.usage.totalTokens,
+        latencyMs
+      });
+      return {
+        name: rec.name,
+        ok: true,
+        latencyMs,
+        detail: `reply="${out.text.slice(0, 40)}" (${out.usage.totalTokens} tok)`
+      };
+    } catch (err: any) {
+      const latencyMs = Date.now() - t0;
+      const msg = this.scrubCustomKeys(this.maskError(err?.message || String(err))).slice(0, 180);
+      this.logTelemetry({
+        task: 'probe',
+        provider: rec.id,
+        model: rec.model,
+        status: classifyErrorStatus(err),
+        latencyMs,
+        errorMessage: msg
+      });
+      return { name: rec.name, ok: false, latencyMs, error: msg };
+    }
   }
 
   private tripGroqCircuit(err: unknown): void {
@@ -642,6 +804,51 @@ export class AIService {
       console.log('⚡ [AIService] Circuit breaker de Groq abierto. Saltando a Gemini API.');
     }
 
+    // 1.5. Fallbacks custom gratuitos (antes de Gemini pago)
+    for (const rec of this.customProviders.filter(
+      (p) => !p.isPaid && p.capability === 'chat' && p.kind === 'openai_compatible'
+    )) {
+      if (!this.canUseCustomProvider(rec, 'chat', groupJid)) continue;
+      const inst = this.customChatInstances.get(rec.id)!;
+      const t0 = Date.now();
+      try {
+        const res = await this.invokeProvider(inst, prompt, history, resolvedOptions);
+        this.logTelemetry({
+          task: 'chat',
+          provider: rec.id,
+          model: rec.model,
+          status: 'ok',
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          promptTokens: res.usage.promptTokens,
+          completionTokens: res.usage.completionTokens,
+          totalTokens: res.usage.totalTokens,
+          latencyMs: Date.now() - t0,
+          groupJid
+        });
+        return {
+          text: this.formatReplyOrSilence(res.text, resolvedOptions?.allowSilence),
+          providerUsed: rec.name,
+          latencyMs: Date.now() - startTime
+        };
+      } catch (err: any) {
+        const errStatus = classifyErrorStatus(err);
+        fallbackReason = fallbackReason || `${rec.id}:${errStatus}`;
+        this.logTelemetry({
+          task: 'chat',
+          provider: rec.id,
+          model: rec.model,
+          status: errStatus,
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          latencyMs: Date.now() - t0,
+          groupJid,
+          errorMessage: err?.message || String(err)
+        });
+        errors.push(`${rec.name}: ${err?.message || err}`);
+      }
+    }
+
     // 2. Fallback 1: Gemini API (solo si está habilitado y dentro del tope diario)
     if (this.canUseGemini('chat', groupJid)) {
       const gModel = this.geminiProvider!.defaultModel;
@@ -680,6 +887,50 @@ export class AIService {
           errorMessage: err?.message || String(err)
         });
         errors.push(`${this.geminiProvider!.name}: ${err?.message || err}`);
+      }
+    }
+
+    // 2.5. Fallbacks custom pagos (ordenados por prioridad)
+    for (const rec of this.customProviders.filter(
+      (p) => p.isPaid && p.capability === 'chat' && p.kind === 'openai_compatible'
+    )) {
+      if (!this.canUseCustomProvider(rec, 'chat', groupJid)) continue;
+      const inst = this.customChatInstances.get(rec.id)!;
+      const t0 = Date.now();
+      try {
+        const res = await this.invokeProvider(inst, prompt, history, resolvedOptions);
+        this.logTelemetry({
+          task: 'chat',
+          provider: rec.id,
+          model: rec.model,
+          status: 'ok',
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          promptTokens: res.usage.promptTokens,
+          completionTokens: res.usage.completionTokens,
+          totalTokens: res.usage.totalTokens,
+          latencyMs: Date.now() - t0,
+          groupJid
+        });
+        return {
+          text: this.formatReplyOrSilence(res.text, resolvedOptions?.allowSilence),
+          providerUsed: rec.name,
+          latencyMs: Date.now() - startTime
+        };
+      } catch (err: any) {
+        const errStatus = classifyErrorStatus(err);
+        this.logTelemetry({
+          task: 'chat',
+          provider: rec.id,
+          model: rec.model,
+          status: errStatus,
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          latencyMs: Date.now() - t0,
+          groupJid,
+          errorMessage: err?.message || String(err)
+        });
+        errors.push(`${rec.name}: ${err?.message || err}`);
       }
     }
 
@@ -813,6 +1064,52 @@ export class AIService {
       }
     } else if (this.externalProvider?.isConfigured && this.isGroqCircuitOpen) {
       fallbackReason = 'groq:circuit_open';
+    }
+
+    // Free custom chat providers before paid Gemini
+    for (const rec of this.customProviders.filter(
+      (p) => !p.isPaid && p.capability === 'chat' && p.kind === 'openai_compatible'
+    )) {
+      if (!this.canUseCustomProvider(rec, 'router_json')) continue;
+      const inst = this.customChatInstances.get(rec.id)!;
+      const modelToUse = rec.fastModel || rec.model;
+      const t0 = Date.now();
+      try {
+        const res = await this.invokeProvider(inst, userPrompt, [], {
+          ...jsonOpts,
+          modelOverride: modelToUse
+        });
+        this.logTelemetry({
+          task: 'router_json',
+          provider: rec.id,
+          model: modelToUse,
+          status: 'ok',
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          promptTokens: res.usage.promptTokens,
+          completionTokens: res.usage.completionTokens,
+          totalTokens: res.usage.totalTokens,
+          latencyMs: Date.now() - t0
+        });
+        return {
+          data: extractJsonObject<T>(res.text),
+          providerUsed: `${rec.name}:${modelToUse}`
+        };
+      } catch (err: any) {
+        const errStatus = classifyErrorStatus(err);
+        fallbackReason = fallbackReason || `${rec.id}:${errStatus}`;
+        this.logTelemetry({
+          task: 'router_json',
+          provider: rec.id,
+          model: modelToUse,
+          status: errStatus,
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          latencyMs: Date.now() - t0,
+          errorMessage: err?.message || String(err)
+        });
+        errors.push(`${rec.name}: ${err?.message || err}`);
+      }
     }
 
     if (this.canUseGemini('router_json')) {

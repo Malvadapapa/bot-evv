@@ -26,7 +26,9 @@ import {
   GuardrailsRepository,
   ReminderRepository,
   MemoryRepository,
-  AITelemetryRepository
+  AITelemetryRepository,
+  CustomProviderRepository,
+  toPublicCustomProvider
 } from './database/index.js';
 import { MetaAIProvider } from './ai/providers/meta-ai.provider.js';
 import { ExternalLLMProvider } from './ai/providers/external-llm.provider.js';
@@ -193,6 +195,8 @@ const guardrailsService = new GuardrailsService(guardrailsRepo, {
 
 const promptConfigService = new PromptConfigService(guardrailsService);
 aiService.setPromptConfigService(promptConfigService);
+const customProviderRepo = new CustomProviderRepository(db);
+aiService.setCustomProviders(customProviderRepo.listAll());
 const holidayService = new HolidayService(jobExecutionRepo, aiService, env.TIMEZONE, promptConfigService);
 
 // Cargar configuración persistida desde el panel web (SQLite system_config), con fallback a .env
@@ -642,8 +646,30 @@ const statusServer = new StatusServer({
       geminiFallbackEnabled: runtimeConfig.geminiFallbackEnabled,
       metaUtilityTasksEnabled: runtimeConfig.metaUtilityTasksEnabled,
       metaFallbackChatEnabled: runtimeConfig.metaFallbackChatEnabled,
-      embeddingProvider: runtimeConfig.embeddingProvider
+      embeddingProvider: runtimeConfig.embeddingProvider,
+      customProviders: customProviderRepo.listPublic().map((p) => ({
+        ...p,
+        todayCalls: aiService.getTodayCallsForProvider(p.id)
+      }))
     };
+  },
+  listCustomProviders: () => customProviderRepo.listPublic(),
+  upsertCustomProvider: (input) => {
+    const saved = customProviderRepo.upsert(input);
+    aiService.setCustomProviders(customProviderRepo.listAll());
+    return toPublicCustomProvider(saved);
+  },
+  deleteCustomProvider: (id) => {
+    const ok = customProviderRepo.delete(id);
+    if (ok) aiService.setCustomProviders(customProviderRepo.listAll());
+    return ok;
+  },
+  testCustomProvider: async (id) => {
+    const rec = customProviderRepo.getById(id);
+    if (!rec) {
+      return { name: id, ok: false, latencyMs: 0, error: 'Proveedor no encontrado.' };
+    }
+    return aiService.testCustomProvider(rec);
   },
   listPrompts: () => promptConfigService.listAll(),
   savePrompt: (key, value) => (isPromptKey(key) ? promptConfigService.set(key, value) : null),
