@@ -19,6 +19,7 @@ import { getTodayCordoba } from '../utils/date.js';
 export interface CommandExecutionResult {
   handled: boolean;
   replyText?: string;
+  replyAudioText?: string;
   quotedMessageId?: string;
   action?: 'group_approved' | 'group_rejected';
   actionGroupJid?: string;
@@ -327,6 +328,22 @@ export class CommandService {
         return { handled: true, replyText: reply };
       }
 
+      case 'voz':
+      case 'audio':
+      case 'habla': {
+        const spokenText = args.join(' ').trim();
+        if (!spokenText) {
+          return {
+            handled: true,
+            replyText: '🎙️ Uso: */voz <texto>* (ej: `/voz hola banda, ya vengo`)'
+          };
+        }
+        return {
+          handled: true,
+          replyAudioText: spokenText.slice(0, 420)
+        };
+      }
+
       case 'ayuda':
       case 'help': {
         const helpLines = [
@@ -340,6 +357,7 @@ export class CommandService {
           '• */h largo [signo]* → Predicción completa y extendida del horóscopo.',
           '• */top* → Ranking de los 10 participantes más activos del grupo.',
           '• */noticias [n]* → Envía 1 o más noticias tech (ej: /noticias o /noticias 2).',
+          '• */voz <texto>* → Mequetrefe lo dice en nota de voz (si la voz está activa en el panel).',
           '• */recordar <hora> <mensaje>* → Programa un aviso en el grupo (ej: /recordar 18:00 traer carbón).',
           '• */recordatorios* → Ver los avisos pendientes activos.',
           '• */cancelar_recordatorio <id>* → Cancelar un aviso programado.',

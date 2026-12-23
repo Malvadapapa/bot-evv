@@ -4,6 +4,18 @@ Todas las novedades, mejoras y correcciones del bot de WhatsApp para grupos.
 
 ---
 
+## [v2.2.0] - 2026-12-23
+### ✨ Novedades y Mejoras
+- **Notas de voz WhatsApp (PTT OGG/Opus) gratis:** Nuevo cliente nativo en TypeScript para Microsoft Edge Neural TTS (`Sec-MS-GEC` v2 portado de `edge_tts 7.4.2` en Vivepop) + conversión con `ffmpeg-static` (`libopus`, mono, 48 kHz) sin depender de Python.
+- **14 voces en español + 6 filtros de Vivepop:** Pestaña **`🎙️ Voz y Audios`** en el panel web con selector de voz (`es-AR-TomasNeural`, `es-AR-ElenaNeural`, etc.), sliders de **Tono (`-30 Hz` a `+30 Hz`)** y **Velocidad (`0.80x` a `1.35x`)**, 6 tarjetas de filtro (*Natural, Robot Cyber, Ardilla Divertida, Gigante Grave, Radio / Walkie, Alienígena*) y reproductor de vista previa en vivo (`POST /api/tts/preview`).
+- **Activación selectiva + escucha de audios:** Por defecto responde en texto salvo cuando le mandan un audio (transcrito gratis con Groq Whisper `whisper-large-v3-turbo`), lo piden explícitamente (*"en audio"*, *"mandame un audio"*) o usan **`/voz <texto>`**. Probabilidad aleatoria configurable (`0%` por defecto).
+
+### 🔧 Correcciones
+- Soporte de `audioMessage.contextInfo` en `getQuotedContext()` para detectar respuestas con nota de voz citando a Mequetrefe.
+- Fallback automático a mensaje de texto si la síntesis o FFmpeg fallan; siempre se guarda la transcripción en texto plano en SQLite para historial, `/resumen` y RAG.
+
+---
+
 ## [v2.1.0] - 2026-12-23
 ### ✨ Novedades y Mejoras
 - **Tarjetas clickeables de Observabilidad IA con modal de límites:** Al hacer click en las tarjetas de **Groq**, **Gemini Chat**, **Gemini Embeddings** o **Meta AI** se abre un modal para editar en caliente sus topes diarios, modelos y toggles.

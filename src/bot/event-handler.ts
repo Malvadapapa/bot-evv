@@ -1,10 +1,13 @@
-import type { WASocket, WAMessage } from '@whiskeysockets/baileys';
+import { downloadMediaMessage, type WASocket, type WAMessage } from '@whiskeysockets/baileys';
 import {
   getMentionedJids,
   getSenderJid,
   getQuotedContext,
-  extractMediaDescriptor
+  extractMediaDescriptor,
+  isIncomingAudioMessage,
+  getAudioDurationSeconds
 } from '../utils/message.js';
+import type { TtsService } from '../services/tts.service.js';
 import { isSilenceToken } from '../utils/chat-format.js';
 import { MessageRepository, type StoredMessage } from '../database/repositories/message.repository.js';
 import { BirthdayRepository } from '../database/repositories/birthday.repository.js';
@@ -32,6 +35,8 @@ export interface EventHandlerConfig {
   reminderService?: ReminderService;
   memoryRagService?: MemoryRagService;
   interactionRouter?: InteractionRouterService;
+  ttsService?: TtsService;
+  groqApiKey?: string;
   botCleanJid?: string;
   botLid?: string;
   targetGroupJid?: string;
@@ -111,7 +116,8 @@ export class EventHandler {
 
     const isGroup = remoteJid.endsWith('@g.us');
     const descriptor = extractMediaDescriptor(msg);
-    const text = descriptor.content.trim();
+    const incomingIsAudio = isIncomingAudioMessage(msg);
+    let text = descriptor.content.trim();
     const senderJid = getSenderJid(msg);
     const pushName = msg.pushName || 'Usuario';
 
@@ -278,7 +284,13 @@ export class EventHandler {
           mentionedJids
         );
 
-        if (cmdResult.handled && cmdResult.replyText) {
+        if (cmdResult.handled && cmdResult.replyAudioText) {
+          if (this.config.dryRun) {
+            console.log(`🧪 [DRY_RUN Voz] Para ${remoteJid}: "${cmdResult.replyAudioText.slice(0, 80)}"`);
+          } else {
+            await this.sendVoiceOrTextReply(sock, remoteJid, cmdResult.replyAudioText, msg, true, botCleanJid);
+          }
+        } else if (cmdResult.handled && cmdResult.replyText) {
           if (this.config.dryRun) {
             console.log(
               `🧪 [DRY_RUN] Comando ejecutado para ${remoteJid}: "${cmdResult.replyText.slice(0, 80)}..."`
@@ -329,8 +341,9 @@ export class EventHandler {
       'i'
     );
 
+    let incomingWasAudio = false;
     if (isGroup) {
-      const isMentioned =
+      let isMentioned =
         (botPhoneNum && mentionedJids.some((j) => j.includes(botPhoneNum))) ||
         (botLidNum && mentionedJids.some((j) => j.includes(botLidNum))) ||
         nameRegex.test(text);
@@ -340,6 +353,46 @@ export class EventHandler {
           ((botPhoneNum && quoted.participant.includes(botPhoneNum)) ||
             (botLidNum && quoted.participant.includes(botLidNum)))
       );
+
+      if (incomingIsAudio && this.config.ttsService?.isEnabled) {
+        const voiceCfg = this.config.ttsService.getConfig();
+        const audioSecs = getAudioDurationSeconds(msg);
+        if (
+          voiceCfg.voiceTranscribeIncoming &&
+          this.config.groqApiKey &&
+          audioSecs <= 65 &&
+          (isQuotingBot || voiceCfg.voiceReplyToAudio)
+        ) {
+          try {
+            const rawBuf = (await downloadMediaMessage(msg, 'buffer', {})) as Buffer;
+            const transcript = await this.config.ttsService.transcribeAudioWithGroq(
+              rawBuf,
+              this.config.groqApiKey
+            );
+            if (transcript) {
+              text = `[audio] ${transcript}`;
+              // Persist transcript so history/summary/RAG see what was said
+              this.config.messageRepo.save({
+                id: msgId,
+                groupJid: remoteJid,
+                senderJid,
+                senderName: pushName,
+                content: text,
+                timestamp,
+                rawQuoted: rawQuotedJson
+              });
+              if (nameRegex.test(transcript) || /\bmequetrefe\b/i.test(transcript)) {
+                isMentioned = true;
+              }
+            }
+          } catch (err: any) {
+            console.warn(`⚠️ [Voice] No se pudo transcribir audio entrante:`, err?.message || err);
+          }
+        }
+        if (isQuotingBot || isMentioned) {
+          incomingWasAudio = true;
+        }
+      }
 
       // Si NO es mención ni cita directa -> encolar en debounce de ráfagas para el router semántico
       if (!isMentioned && !isQuotingBot) {
@@ -550,6 +603,9 @@ export class EventHandler {
         return;
       }
 
+      const ttsBody = aiReply;
+      let onboardingSuffix = '';
+
       // Onboarding proactivo (cada 24h, exclusivamente en menciones directas)
       const hasBirthday = Boolean(userProfile && userProfile.day > 0 && userProfile.month > 0);
       const hasGender = Boolean(
@@ -571,12 +627,13 @@ export class EventHandler {
           const isNeverRegistered = !userProfile;
 
           if (isNeverRegistered) {
-            aiReply +=
+            onboardingSuffix =
               '\n\n¡Che, no te tengo en mi lista! Si querés que te salude para tu cumple y sepa cómo tratarte, tirame un `/registrarse DD/MM el` (o `ella`) 😉🎂';
           } else {
-            aiReply +=
+            onboardingSuffix =
               '\n\n¡Che, sabés qué? Se me traspapelaron algunos de tus datos... ¿cuándo cumplís y preferís que te trate de él o ella? Tirame un `/registrarse DD/MM el` (o `ella`) así te anoto bien! 😉🎂';
           }
+          aiReply += onboardingSuffix;
         }
       }
 
@@ -584,20 +641,33 @@ export class EventHandler {
         await sock.sendPresenceUpdate('paused', remoteJid);
       } catch {}
 
+      let preferAudio = false;
+      if (this.config.ttsService?.isEnabled) {
+        const vCfg = this.config.ttsService.getConfig();
+        const explicitAudioAsk =
+          vCfg.voiceAllowExplicitRequest &&
+          /\b(en audio|por audio|mandame un audio|manda un audio|con tu voz|hablame|nota de voz|decilo en audio)\b/i.test(
+            text
+          );
+        const randomAudio =
+          vCfg.voiceRandomChancePct > 0 && Math.random() * 100 < vCfg.voiceRandomChancePct;
+        preferAudio = Boolean((incomingWasAudio && vCfg.voiceReplyToAudio) || explicitAudioAsk || randomAudio);
+      }
+
       if (this.config.dryRun) {
-        console.log(`🧪 [DRY_RUN] Respuesta IA para ${remoteJid}: "${aiReply.slice(0, 80)}..."`);
+        console.log(
+          `🧪 [DRY_RUN${preferAudio ? ' Voz' : ''}] Respuesta IA para ${remoteJid}: "${aiReply.slice(0, 80)}..."`
+        );
       } else {
-        const sent = await sock.sendMessage(remoteJid, { text: aiReply }, { quoted: msg });
-        const botMsgId = sent?.key?.id || `bot-${Date.now()}`;
-        this.addProcessedId(botMsgId);
-        this.config.messageRepo.save({
-          id: botMsgId,
-          groupJid: remoteJid,
-          senderJid: botCleanJid,
-          senderName: character.displayName,
-          content: aiReply,
-          timestamp: Date.now()
-        });
+        await this.sendVoiceOrTextReply(
+          sock,
+          remoteJid,
+          preferAudio ? ttsBody : aiReply,
+          msg,
+          preferAudio,
+          botCleanJid,
+          preferAudio ? aiReply : undefined
+        );
       }
 
       if (ragMemoryIds.length > 0 && this.config.memoryRagService) {
@@ -761,6 +831,58 @@ export class EventHandler {
         quotedAuthor: quoted.author,
         quotedText: quoted.text
       };
+    });
+  }
+
+  private async sendVoiceOrTextReply(
+    sock: WASocket,
+    remoteJid: string,
+    spokenOrText: string,
+    quotedMsg: WAMessage,
+    preferAudio: boolean,
+    botCleanJid: string,
+    fallbackFullText?: string
+  ): Promise<void> {
+    const textToStore = fallbackFullText || spokenOrText;
+    let sent: any = null;
+
+    if (preferAudio && this.config.ttsService?.isEnabled) {
+      try {
+        await sock.sendPresenceUpdate('recording', remoteJid);
+      } catch {}
+      try {
+        const { oggBuffer } = await this.config.ttsService.synthesizeWhatsAppVoiceNote(spokenOrText);
+        sent = await sock.sendMessage(
+          remoteJid,
+          {
+            audio: oggBuffer,
+            mimetype: 'audio/ogg; codecs=opus',
+            ptt: true
+          },
+          { quoted: quotedMsg }
+        );
+      } catch (err: any) {
+        console.warn(`⚠️ [Voice] Error enviando nota de voz, haciendo fallback a texto:`, err?.message || err);
+      } finally {
+        try {
+          await sock.sendPresenceUpdate('paused', remoteJid);
+        } catch {}
+      }
+    }
+
+    if (!sent) {
+      sent = await sock.sendMessage(remoteJid, { text: textToStore }, { quoted: quotedMsg });
+    }
+
+    const botMsgId = sent?.key?.id || `bot-${Date.now()}`;
+    this.addProcessedId(botMsgId);
+    this.config.messageRepo.save({
+      id: botMsgId,
+      groupJid: remoteJid,
+      senderJid: botCleanJid,
+      senderName: character.displayName,
+      content: textToStore,
+      timestamp: Date.now()
     });
   }
 

@@ -12,22 +12,35 @@ export interface ReleaseNote {
 }
 
 export const CURRENT_VERSION: ReleaseNote = {
-  version: '2.1.0',
+  version: '2.2.0',
   date: '23/12/2026',
-  title: 'Tarjetas clickeables de límites y soporte dinámico multi-API en el panel',
+  title: 'Notas de voz WhatsApp (PTT) con voces de Microsoft Edge Neural y filtros de Vivepop',
   broadcast: true,
   highlights: [
-    'Las tarjetas de Observabilidad IA (Groq, Gemini Chat, Embeddings y Meta AI) ahora se pueden clickear para abrir un modal y editar sus límites diarios, modelos y toggles en caliente',
-    'Nuevo botón "+ Agregar API" para registrar dinámicamente proveedores extra (OpenRouter, Cerebras, Together, Mistral, Groq respaldo o Cloudflare Flux Imágenes) con su propia tarjeta semáforo y línea de color en el Run Chart',
-    'Los proveedores custom gratuitos se intentan automáticamente como fallback antes de consumir Gemini pago'
+    'Mequetrefe ahora puede mandar notas de voz reales (OGG/Opus) gratis con las 14 voces neuronales en español de Microsoft Edge (las mismas de Vivepop)',
+    'Nueva pestaña "Voz y Audios" en el panel web para elegir voz, tono (pitch), velocidad, 6 filtros (Natural, Robot, Ardilla, Gigante, Radio, Alien) y probar el audio antes de activarlo',
+    'Responde con audio cuando le mandan un audio (transcripción gratis con Groq Whisper), cuando se lo piden ("en audio") o con el comando /voz <texto>'
   ],
   fixes: [
-    'Grilla de tarjetas convertida a auto-fit responsive para acomodar cualquier cantidad de APIs sin romper el diseño',
-    'Las API keys se almacenan en SQLite, se enmascaran en las respuestas HTTP y se limpian automáticamente de los logs de errores'
+    'Detección de citas al bot dentro de mensajes de audio (audioMessage.contextInfo) y fallback automático a texto si falla la síntesis'
   ]
 };
 
 export const CHANGELOG_HISTORY: ReleaseNote[] = [
+  {
+    version: '2.1.0',
+    date: '23/12/2026',
+    title: 'Tarjetas clickeables de límites y soporte dinámico multi-API en el panel',
+    highlights: [
+      'Las tarjetas de Observabilidad IA (Groq, Gemini Chat, Embeddings y Meta AI) ahora se pueden clickear para abrir un modal y editar sus límites diarios, modelos y toggles en caliente',
+      'Nuevo botón "+ Agregar API" para registrar dinámicamente proveedores extra (OpenRouter, Cerebras, Together, Mistral, Groq respaldo o Cloudflare Flux Imágenes) con su propia tarjeta semáforo y línea de color en el Run Chart',
+      'Los proveedores custom gratuitos se intentan automáticamente como fallback antes de consumir Gemini pago'
+    ],
+    fixes: [
+      'Grilla de tarjetas convertida a auto-fit responsive para acomodar cualquier cantidad de APIs sin romper el diseño',
+      'Las API keys se almacenan en SQLite, se enmascaran en las respuestas HTTP y se limpian automáticamente de los logs de errores'
+    ]
+  },
   {
     version: '2.0.4',
     date: '23/12/2026',

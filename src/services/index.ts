@@ -18,3 +18,5 @@ export * from './memory-consolidator.service.js';
 export * from './interaction-router.service.js';
 export * from './model-catalog.service.js';
 export * from './prompt-config.service.js';
+export * from './edge-tts.client.js';
+export * from './tts.service.js';

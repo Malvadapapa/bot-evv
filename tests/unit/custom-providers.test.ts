@@ -213,7 +213,17 @@ test('Custom Multi-API Providers, Clickable Cards & Fallback Priority', async (t
         idleProcessingEnabled: true,
         summaryIdleMinutes: 10,
         chunkMaxMessages: 35,
-        chunkMaxChars: 5500
+        chunkMaxChars: 5500,
+        voiceEnabled: false,
+        voiceId: 'es-AR-TomasNeural',
+        voiceFx: 'natural',
+        voiceRate: 1.0,
+        voicePitchHz: 0,
+        voiceReplyToAudio: true,
+        voiceTranscribeIncoming: true,
+        voiceAllowExplicitRequest: true,
+        voiceRandomChancePct: 0,
+        voiceMaxChars: 420
       }),
       updateConfig: (p) => p as any,
       getAiMetrics: () => ({ summary: { totals: {}, byProvider: {}, byTask: {} }, events: [], customProviders: [] }),

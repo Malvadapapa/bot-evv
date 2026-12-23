@@ -55,7 +55,10 @@ import {
   InteractionRouterService,
   ModelCatalogService,
   PromptConfigService,
+  TtsService,
+  DEFAULT_VOICE_CONFIG,
   isPromptKey,
+  type VoiceFxId,
   type SchedulerTargetAdapter
 } from './services/index.js';
 import { EventHandler } from './bot/event-handler.js';
@@ -236,11 +239,43 @@ function loadRuntimeConfig(): RuntimeBotConfig {
     idleProcessingEnabled: getBool('cfg_idle_processing_enabled', env.IDLE_PROCESSING_ENABLED),
     summaryIdleMinutes: getNum('cfg_summary_idle_minutes', env.SUMMARY_IDLE_MINUTES),
     chunkMaxMessages: getNum('cfg_chunk_max_messages', env.CHUNK_MAX_MESSAGES),
-    chunkMaxChars: getNum('cfg_chunk_max_chars', env.CHUNK_MAX_CHARS)
+    chunkMaxChars: getNum('cfg_chunk_max_chars', env.CHUNK_MAX_CHARS),
+    voiceEnabled: getBool('cfg_voice_enabled', DEFAULT_VOICE_CONFIG.voiceEnabled),
+    voiceId: guardrailsService.getConfig('cfg_voice_id', DEFAULT_VOICE_CONFIG.voiceId),
+    voiceFx: ((): VoiceFxId => {
+      const v = guardrailsService.getConfig('cfg_voice_fx', DEFAULT_VOICE_CONFIG.voiceFx);
+      return v === 'robot' || v === 'chipmunk' || v === 'giant' || v === 'radio' || v === 'alien'
+        ? v
+        : 'natural';
+    })(),
+    voiceRate: ((): number => {
+      const raw = guardrailsService.getConfig('cfg_voice_rate', String(DEFAULT_VOICE_CONFIG.voiceRate));
+      const n = parseFloat(raw);
+      return Number.isFinite(n) ? Math.max(0.8, Math.min(1.35, n)) : DEFAULT_VOICE_CONFIG.voiceRate;
+    })(),
+    voicePitchHz: getNum('cfg_voice_pitch_hz', DEFAULT_VOICE_CONFIG.voicePitchHz),
+    voiceReplyToAudio: getBool('cfg_voice_reply_to_audio', DEFAULT_VOICE_CONFIG.voiceReplyToAudio),
+    voiceTranscribeIncoming: getBool('cfg_voice_transcribe_incoming', DEFAULT_VOICE_CONFIG.voiceTranscribeIncoming),
+    voiceAllowExplicitRequest: getBool('cfg_voice_allow_explicit', DEFAULT_VOICE_CONFIG.voiceAllowExplicitRequest),
+    voiceRandomChancePct: getNum('cfg_voice_random_chance_pct', DEFAULT_VOICE_CONFIG.voiceRandomChancePct),
+    voiceMaxChars: getNum('cfg_voice_max_chars', DEFAULT_VOICE_CONFIG.voiceMaxChars)
   };
 }
 
 let runtimeConfig = loadRuntimeConfig();
+
+const ttsService = new TtsService({
+  voiceEnabled: runtimeConfig.voiceEnabled,
+  voiceId: runtimeConfig.voiceId,
+  voiceFx: runtimeConfig.voiceFx,
+  voiceRate: runtimeConfig.voiceRate,
+  voicePitchHz: runtimeConfig.voicePitchHz,
+  voiceReplyToAudio: runtimeConfig.voiceReplyToAudio,
+  voiceTranscribeIncoming: runtimeConfig.voiceTranscribeIncoming,
+  voiceAllowExplicitRequest: runtimeConfig.voiceAllowExplicitRequest,
+  voiceRandomChancePct: runtimeConfig.voiceRandomChancePct,
+  voiceMaxChars: runtimeConfig.voiceMaxChars
+});
 
 // Aplicar overrides guardados en SQLite al iniciar
 aiService.updateRuntimeConfig({
@@ -399,6 +434,8 @@ const eventHandler = new EventHandler({
   reminderService,
   memoryRagService,
   interactionRouter,
+  ttsService,
+  groqApiKey: env.AI_API_KEY,
   botLid: env.BOT_LID || undefined,
   targetGroupJid: env.TARGET_GROUP_JID,
   contextWindowMessages: env.CONTEXT_WINDOW_MESSAGES,
@@ -550,6 +587,29 @@ const statusServer = new StatusServer({
     guardrailsService.setConfig('cfg_summary_idle_minutes', String(runtimeConfig.summaryIdleMinutes));
     guardrailsService.setConfig('cfg_chunk_max_messages', String(runtimeConfig.chunkMaxMessages));
     guardrailsService.setConfig('cfg_chunk_max_chars', String(runtimeConfig.chunkMaxChars));
+    guardrailsService.setConfig('cfg_voice_enabled', String(runtimeConfig.voiceEnabled));
+    guardrailsService.setConfig('cfg_voice_id', runtimeConfig.voiceId);
+    guardrailsService.setConfig('cfg_voice_fx', runtimeConfig.voiceFx);
+    guardrailsService.setConfig('cfg_voice_rate', String(runtimeConfig.voiceRate));
+    guardrailsService.setConfig('cfg_voice_pitch_hz', String(runtimeConfig.voicePitchHz));
+    guardrailsService.setConfig('cfg_voice_reply_to_audio', String(runtimeConfig.voiceReplyToAudio));
+    guardrailsService.setConfig('cfg_voice_transcribe_incoming', String(runtimeConfig.voiceTranscribeIncoming));
+    guardrailsService.setConfig('cfg_voice_allow_explicit', String(runtimeConfig.voiceAllowExplicitRequest));
+    guardrailsService.setConfig('cfg_voice_random_chance_pct', String(runtimeConfig.voiceRandomChancePct));
+    guardrailsService.setConfig('cfg_voice_max_chars', String(runtimeConfig.voiceMaxChars));
+
+    ttsService.updateConfig({
+      voiceEnabled: runtimeConfig.voiceEnabled,
+      voiceId: runtimeConfig.voiceId,
+      voiceFx: runtimeConfig.voiceFx,
+      voiceRate: runtimeConfig.voiceRate,
+      voicePitchHz: runtimeConfig.voicePitchHz,
+      voiceReplyToAudio: runtimeConfig.voiceReplyToAudio,
+      voiceTranscribeIncoming: runtimeConfig.voiceTranscribeIncoming,
+      voiceAllowExplicitRequest: runtimeConfig.voiceAllowExplicitRequest,
+      voiceRandomChancePct: runtimeConfig.voiceRandomChancePct,
+      voiceMaxChars: runtimeConfig.voiceMaxChars
+    });
 
     // Hot-reload en servicios activos
     aiService.updateRuntimeConfig({
@@ -670,6 +730,15 @@ const statusServer = new StatusServer({
       return { name: id, ok: false, latencyMs: 0, error: 'Proveedor no encontrado.' };
     }
     return aiService.testCustomProvider(rec);
+  },
+  previewTts: async (input) => {
+    const { oggBuffer } = await ttsService.synthesizeWhatsAppVoiceNote(input.text, {
+      voiceId: input.voiceId,
+      voiceFx: input.voiceFx,
+      voiceRate: input.voiceRate,
+      voicePitchHz: input.voicePitchHz
+    });
+    return oggBuffer;
   },
   listPrompts: () => promptConfigService.listAll(),
   savePrompt: (key, value) => (isPromptKey(key) ? promptConfigService.set(key, value) : null),

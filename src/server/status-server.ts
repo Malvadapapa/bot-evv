@@ -8,6 +8,11 @@ import type {
   UpsertCustomProviderInput
 } from '../database/repositories/custom-provider.repository.js';
 import {
+  EDGE_SPANISH_VOICES,
+  VOICE_FX_CATALOG,
+  type VoiceFxId
+} from '../services/tts.service.js';
+import {
   formatDuration,
   formatTimestampCordoba,
   renderLoginHtml,
@@ -60,6 +65,16 @@ export interface RuntimeBotConfig {
   summaryIdleMinutes: number;
   chunkMaxMessages: number;
   chunkMaxChars: number;
+  voiceEnabled: boolean;
+  voiceId: string;
+  voiceFx: VoiceFxId;
+  voiceRate: number;
+  voicePitchHz: number;
+  voiceReplyToAudio: boolean;
+  voiceTranscribeIncoming: boolean;
+  voiceAllowExplicitRequest: boolean;
+  voiceRandomChancePct: number;
+  voiceMaxChars: number;
 }
 
 export interface ModelProbeResult {
@@ -165,6 +180,13 @@ export interface StatusServerConfig {
   ) => PublicCustomAIProvider | Promise<PublicCustomAIProvider>;
   deleteCustomProvider?: (id: string) => boolean | Promise<boolean>;
   testCustomProvider?: (id: string) => Promise<ModelProbeResult>;
+  previewTts?: (input: {
+    text: string;
+    voiceId?: string;
+    voiceFx?: VoiceFxId;
+    voiceRate?: number;
+    voicePitchHz?: number;
+  }) => Promise<Buffer>;
 }
 
 const configPatchSchema = z
@@ -190,9 +212,27 @@ const configPatchSchema = z
     idleProcessingEnabled: z.boolean().optional(),
     summaryIdleMinutes: z.number().int().min(2).max(120).optional(),
     chunkMaxMessages: z.number().int().min(10).max(80).optional(),
-    chunkMaxChars: z.number().int().min(2000).max(15000).optional()
+    chunkMaxChars: z.number().int().min(2000).max(15000).optional(),
+    voiceEnabled: z.boolean().optional(),
+    voiceId: z.string().min(3).max(80).optional(),
+    voiceFx: z.enum(['natural', 'robot', 'chipmunk', 'giant', 'radio', 'alien']).optional(),
+    voiceRate: z.number().min(0.8).max(1.35).optional(),
+    voicePitchHz: z.number().int().min(-30).max(30).optional(),
+    voiceReplyToAudio: z.boolean().optional(),
+    voiceTranscribeIncoming: z.boolean().optional(),
+    voiceAllowExplicitRequest: z.boolean().optional(),
+    voiceRandomChancePct: z.number().int().min(0).max(100).optional(),
+    voiceMaxChars: z.number().int().min(100).max(600).optional()
   })
   .strict();
+
+const ttsPreviewSchema = z.object({
+  text: z.string().trim().min(1).max(500),
+  voiceId: z.string().min(3).max(80).optional(),
+  voiceFx: z.enum(['natural', 'robot', 'chipmunk', 'giant', 'radio', 'alien']).optional(),
+  voiceRate: z.number().min(0.8).max(1.35).optional(),
+  voicePitchHz: z.number().int().min(-30).max(30).optional()
+});
 
 const promptSaveSchema = z.object({
   key: z.string().min(1).max(60),
@@ -502,7 +542,8 @@ export class StatusServer {
       ),
       hasGroups: Boolean(this.config.listGroups && this.config.setGroupPaused),
       hasPairing: Boolean(this.config.onRequestPairingCode),
-      hasCustomProviders: Boolean(this.config.listCustomProviders && this.config.upsertCustomProvider)
+      hasCustomProviders: Boolean(this.config.listCustomProviders && this.config.upsertCustomProvider),
+      hasVoice: Boolean(this.config.previewTts && this.config.getConfig)
     });
   }
 
@@ -656,6 +697,39 @@ export class StatusServer {
       const onlyIssues =
         url.searchParams.get('onlyIssues') === '1' || url.searchParams.get('onlyIssues') === 'true';
       return this.sendJson(res, 200, this.config.getAiMetrics({ range, onlyIssues }));
+    }
+
+    // --- API: Voice & TTS Preview (Microsoft Edge Neural + Vivepop Filters) ---
+    if (method === 'GET' && pathname === '/api/tts/catalog') {
+      return this.sendJson(res, 200, {
+        voices: EDGE_SPANISH_VOICES,
+        filters: VOICE_FX_CATALOG
+      });
+    }
+
+    if (method === 'POST' && pathname === '/api/tts/preview') {
+      if (!this.config.previewTts) return this.sendJson(res, 404, { error: 'Not configured' });
+      let body: unknown;
+      try {
+        body = await this.readJsonBody(req);
+      } catch {
+        return this.sendJson(res, 400, { error: 'JSON inválido' });
+      }
+      const parsed = ttsPreviewSchema.safeParse(body);
+      if (!parsed.success) {
+        return this.sendJson(res, 400, { error: 'Parámetros de voz inválidos' });
+      }
+      try {
+        const oggBuffer = await this.config.previewTts(parsed.data);
+        this.setSecurityHeaders(res);
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'audio/ogg');
+        res.setHeader('Content-Length', String(oggBuffer.length));
+        res.end(oggBuffer);
+        return;
+      } catch (err: any) {
+        return this.sendJson(res, 500, { error: err?.message || 'Error generando vista previa de audio' });
+      }
     }
 
     // --- API: Dynamic Custom AI Providers ---

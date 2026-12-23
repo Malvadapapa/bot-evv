@@ -75,7 +75,8 @@ export function getMentionedJids(msg: WAMessage): string[] {
   const contextInfo =
     inner.extendedTextMessage?.contextInfo ||
     inner.imageMessage?.contextInfo ||
-    inner.videoMessage?.contextInfo;
+    inner.videoMessage?.contextInfo ||
+    inner.audioMessage?.contextInfo;
 
   return contextInfo?.mentionedJid || [];
 }
@@ -97,7 +98,8 @@ export function getQuotedContext(msg: WAMessage) {
   const contextInfo =
     inner.extendedTextMessage?.contextInfo ||
     inner.imageMessage?.contextInfo ||
-    inner.videoMessage?.contextInfo;
+    inner.videoMessage?.contextInfo ||
+    inner.audioMessage?.contextInfo;
 
   if (!contextInfo?.quotedMessage) return null;
 
@@ -156,6 +158,23 @@ export function extractMediaDescriptor(msg: WAMessage): MediaDescriptor {
   }
 
   return { content: '', isMediaOnly: true };
+}
+
+/**
+ * Returns true if the message contains an incoming voice note or audio file.
+ */
+export function isIncomingAudioMessage(msg: WAMessage): boolean {
+  const inner = unwrapMessage(msg.message);
+  return Boolean(inner?.audioMessage);
+}
+
+/**
+ * Returns the reported duration in seconds for an audio/PTT message (0 if unavailable).
+ */
+export function getAudioDurationSeconds(msg: WAMessage): number {
+  const inner = unwrapMessage(msg.message);
+  const secs = Number(inner?.audioMessage?.seconds ?? 0);
+  return Number.isFinite(secs) && secs > 0 ? secs : 0;
 }
 
 /**

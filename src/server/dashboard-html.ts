@@ -669,6 +669,7 @@ export function renderMainDashboardHtml(params: {
   hasGroups?: boolean;
   hasPairing?: boolean;
   hasCustomProviders?: boolean;
+  hasVoice?: boolean;
 }): string {
   const {
     snap,
@@ -678,7 +679,8 @@ export function renderMainDashboardHtml(params: {
     hasManagement,
     hasGroups = false,
     hasPairing = false,
-    hasCustomProviders = false
+    hasCustomProviders = false,
+    hasVoice = false
   } = params;
   const badgeClass =
     snap.state === 'CONNECTED'
@@ -743,6 +745,7 @@ export function renderMainDashboardHtml(params: {
         ${hasManagement ? '<button id="nav-prompts" type="button" class="nav-btn" data-view="prompts">📝 Prompts del Sistema</button>' : ''}
         ${hasManagement ? '<button id="nav-group" type="button" class="nav-btn" data-view="group">🎂 Cumpleaños y Apodos</button>' : ''}
         ${hasManagement ? '<button id="nav-memories" type="button" class="nav-btn" data-view="memories">🧠 Memoria RAG</button>' : ''}
+        ${hasVoice ? '<button id="nav-voice" type="button" class="nav-btn" data-view="voice">🎙️ Voz y Audios</button>' : ''}
       </nav>
 
       <div class="sidebar-foot">
@@ -1233,6 +1236,100 @@ export function renderMainDashboardHtml(params: {
     </main>
   </div>
 
+  ${
+    hasVoice
+      ? `<!-- VISTA 7: VOZ Y AUDIOS (ESTILO VIVEPOP) -->
+  <template id="voice-view-tpl">
+    <section id="view-voice" class="view-panel" role="tabpanel" aria-labelledby="nav-voice">
+      <header class="page-head">
+        <div>
+          <h2>Voz y Audios (Microsoft Edge Neural · Gratis)</h2>
+          <p class="muted small">Notas de voz WhatsApp (PTT OGG/Opus) con las 14 voces neuronales en español y los 6 filtros de Vivepop.</p>
+        </div>
+        <div class="toolbar">
+          <button id="btn-save-voice" class="btn" type="button">Guardar configuración de voz</button>
+        </div>
+      </header>
+
+      <div class="card">
+        <label class="switch" style="justify-content:space-between;width:100%;">
+          <span style="font-size:0.95rem;color:#f8fafc;">Activar respuestas con nota de voz (WhatsApp PTT)</span>
+          <span style="display:inline-flex;align-items:center;gap:8px;">
+            <input type="checkbox" role="switch" id="voiceEnabled" />
+            <span class="switch-track"></span>
+          </span>
+        </label>
+        <p class="muted small" style="margin-top:8px;">Solo responde con audio cuando se cumpla alguna de las reglas de abajo (por defecto: cuando le mandan un audio o lo piden con <code>/voz</code> / "en audio"). Las charlas de texto siguen siendo texto.</p>
+      </div>
+
+      <div class="split-2">
+        <div class="card">
+          <h3>1. Locutor / Voz (14 voces en español)</h3>
+          <div style="display:flex;flex-direction:column;gap:12px;">
+            <label class="field" for="voiceId">
+              <span>Voz seleccionada</span>
+              <select id="voiceId"></select>
+            </label>
+            <div class="grid-2">
+              <label class="field" for="voicePitchHz">
+                <span>Tono (Pitch): <strong id="voice-pitch-label">0 Hz · Normal</strong></span>
+                <input type="range" id="voicePitchHz" min="-30" max="30" step="1" value="0" />
+              </label>
+              <label class="field" for="voiceRate">
+                <span>Velocidad: <strong id="voice-rate-label">1.00x</strong></span>
+                <input type="range" id="voiceRate" min="0.80" max="1.35" step="0.05" value="1.00" />
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>2. Cuándo responder con audio</h3>
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <label class="toggle"><input type="checkbox" id="voiceReplyToAudio" /> <span>Responder con audio cuando le mandan un audio</span></label>
+            <label class="toggle"><input type="checkbox" id="voiceTranscribeIncoming" /> <span>Escuchar audios entrantes con Groq Whisper (gratis)</span></label>
+            <label class="toggle"><input type="checkbox" id="voiceAllowExplicitRequest" /> <span>Permitir pedido explícito ("en audio" / <code>/voz</code>)</span></label>
+            <div class="grid-2" style="margin-top:4px;">
+              <label class="field" for="voiceRandomChancePct">
+                <span>Probabilidad en charla de texto (%)</span>
+                <input type="number" id="voiceRandomChancePct" min="0" max="100" value="0" />
+              </label>
+              <label class="field" for="voiceMaxChars">
+                <span>Máx. caracteres por audio</span>
+                <input type="number" id="voiceMaxChars" min="100" max="600" value="420" />
+              </label>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>3. Filtros de voz (estilo Vivepop)</h3>
+        <p class="muted small" style="margin-bottom:10px;">Elegí un efecto aplicado con FFmpeg sobre la misma voz sin cambiar de locutor.</p>
+        <div id="voice-fx-grid" class="kpi-grid"></div>
+      </div>
+
+      <div class="card">
+        <h3>4. Probar voz en vivo (OGG/Opus real de WhatsApp)</h3>
+        <div class="grid-2" style="align-items:end;">
+          <label class="field" for="voice-preview-text">
+            <span>Texto de prueba</span>
+            <input type="text" id="voice-preview-text" maxlength="420" value="Holaaa banda, soy Mequetrefe probando la voz nueva desde Córdoba!" />
+          </label>
+          <div class="actions" style="margin-top:0;">
+            <button id="btn-voice-preview" class="btn" type="button">🔊 Generar y escuchar</button>
+          </div>
+        </div>
+        <div style="margin-top:12px;">
+          <audio id="voice-preview-player" controls style="width:100%;display:none;"></audio>
+          <p id="voice-preview-status" class="muted small" style="margin-top:6px;"></p>
+        </div>
+      </div>
+    </section>
+  </template>`
+      : ''
+  }
+
   <!-- MODAL 1: Editar límites de proveedores integrados (Groq / Gemini / Embeddings / Meta AI) -->
   <div id="modal-builtin-limits" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-builtin-title">
     <form id="form-builtin-limits" class="modal-box">
@@ -1438,6 +1535,17 @@ export function renderMainDashboardHtml(params: {
     const hasManagement = ${JSON.stringify(hasManagement)};
     const hasGroups = ${JSON.stringify(hasGroups)};
     const hasCustomProviders = ${JSON.stringify(hasCustomProviders)};
+    const hasVoice = ${JSON.stringify(hasVoice)};
+
+    // Mount Voice panel inside main-area so tab switching works uniformly
+    if (hasVoice) {
+      const tpl = document.getElementById('voice-view-tpl');
+      const mainArea = document.querySelector('.main-area');
+      if (tpl && mainArea) {
+        mainArea.appendChild(tpl.content.cloneNode(true));
+        tpl.remove();
+      }
+    }
 
     function escText(s) {
       const d = document.createElement('div');
@@ -2830,6 +2938,161 @@ export function renderMainDashboardHtml(params: {
       loadBirthdays();
       loadAliases();
       loadMemories();
+    }
+
+    // --- View 7: Voice & Audio (Microsoft Edge Neural + Vivepop Filters) ---
+    if (hasVoice) {
+      let selectedVoiceFx = 'natural';
+      let currentPreviewUrl = null;
+      let voiceFiltersCatalog = [];
+
+      function updateVoiceLabels() {
+        const pitch = Number(document.getElementById('voicePitchHz').value || 0);
+        const rate = Number(document.getElementById('voiceRate').value || 1);
+        const pitchDesc = pitch === 0 ? 'Normal' : pitch > 0 ? 'Más agudo' : 'Más grave';
+        document.getElementById('voice-pitch-label').textContent = (pitch >= 0 ? '+' : '') + pitch + ' Hz · ' + pitchDesc;
+        document.getElementById('voice-rate-label').textContent = rate.toFixed(2) + 'x';
+      }
+
+      function renderVoiceFxCards() {
+        const grid = document.getElementById('voice-fx-grid');
+        if (!grid) return;
+        grid.innerHTML = voiceFiltersCatalog.map(f => {
+          const active = f.id === selectedVoiceFx;
+          return '<div class="kpi-card clickable ' + (active ? 'kpi-green' : '') + '" role="button" tabindex="0" data-voice-fx="' + escText(f.id) + '" style="' + (active ? '' : 'border:1px solid var(--border-strong);') + '">' +
+            '<div class="kpi-top"><span class="kpi-title">' + escText(f.name) + '</span>' + (active ? '<span class="badge ok">Activo</span>' : '') + '</div>' +
+            '<span class="sub">' + escText(f.description) + '</span>' +
+            '<div class="actions" style="margin-top:6px;"><button type="button" class="btn secondary small-btn" data-probe-fx="' + escText(f.id) + '">🔊 Probar</button></div>' +
+          '</div>';
+        }).join('');
+        grid.querySelectorAll('[data-voice-fx]').forEach(card => {
+          card.addEventListener('click', () => {
+            selectedVoiceFx = card.dataset.voiceFx;
+            renderVoiceFxCards();
+          });
+          card.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              selectedVoiceFx = card.dataset.voiceFx;
+              renderVoiceFxCards();
+            }
+          });
+        });
+        grid.querySelectorAll('[data-probe-fx]').forEach(btn => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            selectedVoiceFx = btn.dataset.probeFx;
+            renderVoiceFxCards();
+            runVoicePreview();
+          });
+        });
+      }
+
+      async function loadVoiceSettings() {
+        try {
+          const [catRes, cfgRes] = await Promise.all([
+            fetch('/api/tts/catalog', { headers: { Accept: 'application/json' } }),
+            fetch('/api/config', { headers: { Accept: 'application/json' } })
+          ]);
+          const cat = await catRes.json();
+          const cfg = await cfgRes.json();
+
+          const sel = document.getElementById('voiceId');
+          sel.innerHTML = (cat.voices || []).map(v =>
+            '<option value="' + escText(v.id) + '">' + escText(v.name) + '</option>'
+          ).join('');
+          sel.value = cfg.voiceId || 'es-AR-TomasNeural';
+
+          voiceFiltersCatalog = cat.filters || [];
+          selectedVoiceFx = cfg.voiceFx || 'natural';
+          renderVoiceFxCards();
+
+          document.getElementById('voiceEnabled').checked = Boolean(cfg.voiceEnabled);
+          document.getElementById('voicePitchHz').value = cfg.voicePitchHz ?? 0;
+          document.getElementById('voiceRate').value = cfg.voiceRate ?? 1.0;
+          document.getElementById('voiceReplyToAudio').checked = cfg.voiceReplyToAudio !== false;
+          document.getElementById('voiceTranscribeIncoming').checked = cfg.voiceTranscribeIncoming !== false;
+          document.getElementById('voiceAllowExplicitRequest').checked = cfg.voiceAllowExplicitRequest !== false;
+          document.getElementById('voiceRandomChancePct').value = cfg.voiceRandomChancePct ?? 0;
+          document.getElementById('voiceMaxChars').value = cfg.voiceMaxChars ?? 420;
+          updateVoiceLabels();
+        } catch {
+          showToast('Error cargando configuración de voz', 'err');
+        }
+      }
+
+      async function runVoicePreview() {
+        const text = (document.getElementById('voice-preview-text').value || '').trim();
+        if (!text) return;
+        const btn = document.getElementById('btn-voice-preview');
+        const statusEl = document.getElementById('voice-preview-status');
+        const player = document.getElementById('voice-preview-player');
+        btn.disabled = true;
+        statusEl.textContent = 'Generando nota de voz OGG/Opus con Microsoft Edge Neural...';
+        try {
+          const res = await fetch('/api/tts/preview', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'audio/ogg' },
+            body: JSON.stringify({
+              text,
+              voiceId: document.getElementById('voiceId').value,
+              voiceFx: selectedVoiceFx,
+              voiceRate: Number(document.getElementById('voiceRate').value),
+              voicePitchHz: Number(document.getElementById('voicePitchHz').value)
+            })
+          });
+          if (!res.ok) {
+            const errData = await res.json().catch(() => ({}));
+            throw new Error(errData.error || ('HTTP ' + res.status));
+          }
+          const blob = await res.blob();
+          if (currentPreviewUrl) URL.revokeObjectURL(currentPreviewUrl);
+          currentPreviewUrl = URL.createObjectURL(blob);
+          player.src = currentPreviewUrl;
+          player.style.display = 'block';
+          statusEl.textContent = '✅ Audio listo (' + Math.round(blob.size / 1024) + ' KB · OGG/Opus para WhatsApp).';
+          player.play().catch(() => {});
+        } catch (err) {
+          statusEl.textContent = '❌ Error generando audio: ' + (err?.message || err);
+          showToast('Error en vista previa de voz', 'err');
+        } finally {
+          btn.disabled = false;
+        }
+      }
+
+      document.getElementById('voicePitchHz').addEventListener('input', updateVoiceLabels);
+      document.getElementById('voiceRate').addEventListener('input', updateVoiceLabels);
+      document.getElementById('btn-voice-preview').addEventListener('click', runVoicePreview);
+      document.getElementById('btn-save-voice').addEventListener('click', async () => {
+        const patch = {
+          voiceEnabled: document.getElementById('voiceEnabled').checked,
+          voiceId: document.getElementById('voiceId').value,
+          voiceFx: selectedVoiceFx,
+          voiceRate: Number(document.getElementById('voiceRate').value),
+          voicePitchHz: Number(document.getElementById('voicePitchHz').value),
+          voiceReplyToAudio: document.getElementById('voiceReplyToAudio').checked,
+          voiceTranscribeIncoming: document.getElementById('voiceTranscribeIncoming').checked,
+          voiceAllowExplicitRequest: document.getElementById('voiceAllowExplicitRequest').checked,
+          voiceRandomChancePct: Number(document.getElementById('voiceRandomChancePct').value),
+          voiceMaxChars: Number(document.getElementById('voiceMaxChars').value)
+        };
+        try {
+          const res = await fetch('/api/config', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify(patch)
+          });
+          const data = await res.json();
+          if (res.ok) {
+            showToast('Configuración de voz guardada en caliente', 'ok');
+          } else {
+            showToast('Error: ' + (data.error || 'no se pudo guardar'), 'err');
+          }
+        } catch {
+          showToast('Error de red guardando configuración de voz', 'err');
+        }
+      });
+
+      loadVoiceSettings();
     }
   </script>
 </body>
