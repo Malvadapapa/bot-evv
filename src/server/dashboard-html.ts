@@ -303,6 +303,57 @@ export function baseDashboardStyles(): string {
     .probe-ok { border-color: #166534; color: var(--ok-fg); }
     .probe-err { border-color: #991b1b; color: var(--err-fg); }
 
+    /* Group Pause Switches */
+    .group-list { display: flex; flex-direction: column; gap: 10px; }
+    .group-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 10px;
+      background: var(--surface-soft);
+      border: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .group-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+    .group-actions { display: flex; align-items: center; gap: 12px; }
+    .switch {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: #cbd5e1;
+      user-select: none;
+    }
+    .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+    .switch-track {
+      position: relative;
+      width: 44px;
+      height: 24px;
+      border-radius: 999px;
+      background: #475569;
+      border: 1px solid #64748b;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .switch-track::after {
+      content: '';
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #f8fafc;
+      transition: transform 0.15s ease;
+    }
+    .switch input:checked + .switch-track { background: #16a34a; border-color: #22c55e; }
+    .switch input:checked + .switch-track::after { transform: translateX(20px); }
+    .switch input:focus-visible + .switch-track { outline: 2px solid var(--focus); outline-offset: 2px; }
+
     /* Master-Detail Prompts */
     .prompt-list { display: flex; flex-direction: column; gap: 6px; max-height: 560px; overflow-y: auto; padding-right: 2px; }
     .prompt-item {
@@ -484,8 +535,9 @@ export function renderMainDashboardHtml(params: {
   hasConfig: boolean;
   hasMetrics: boolean;
   hasManagement: boolean;
+  hasGroups?: boolean;
 }): string {
-  const { snap, qrSvg, hasConfig, hasMetrics, hasManagement } = params;
+  const { snap, qrSvg, hasConfig, hasMetrics, hasManagement, hasGroups = false } = params;
   const badgeClass =
     snap.state === 'CONNECTED'
       ? 'ok'
@@ -592,6 +644,21 @@ export function renderMainDashboardHtml(params: {
 
           <div id="qr-container" class="qr-box">${qrInitialHtml}</div>
         </div>
+
+        ${
+          hasGroups
+            ? `<div class="card">
+          <div class="card-head">
+            <div>
+              <h3>🔇 Control de Respuestas por Grupo</h3>
+              <p class="muted small">Pausá o reactivá las respuestas de Mequetrefe en cada grupo activo sin desconectar el bot (los mensajes se siguen guardando en silencio).</p>
+            </div>
+            <button id="btn-refresh-groups" class="btn secondary small-btn" type="button">↻ Actualizar grupos</button>
+          </div>
+          <div id="groups-control-list" class="group-list"><p class="muted small">Cargando grupos activos...</p></div>
+        </div>`
+            : ''
+        }
       </section>
 
       ${
@@ -956,6 +1023,7 @@ export function renderMainDashboardHtml(params: {
     const hasConfig = ${JSON.stringify(hasConfig)};
     const hasMetrics = ${JSON.stringify(hasMetrics)};
     const hasManagement = ${JSON.stringify(hasManagement)};
+    const hasGroups = ${JSON.stringify(hasGroups)};
 
     function escText(s) {
       const d = document.createElement('div');
@@ -1031,6 +1099,9 @@ export function renderMainDashboardHtml(params: {
     });
 
     let lastQrHash = null;
+    let lastConnectionState = ${JSON.stringify(snap.state)};
+    let lastGroupsCount = ${JSON.stringify(snap.authorizedGroupsCount)};
+    let loadGroupsFn = null;
     async function pollStatus() {
       try {
         const res = await fetch('/api/qr-svg', { headers: { Accept: 'application/json' } });
@@ -1052,6 +1123,12 @@ export function renderMainDashboardHtml(params: {
           d.nextRetryAt && d.nextRetryAt > Date.now() ? 'en ' + Math.ceil((d.nextRetryAt - Date.now()) / 1000) + 's' : '—';
         document.getElementById('st-providers').textContent =
           (d.activeProviders && d.activeProviders.length > 0) ? d.activeProviders.join(' · ') : 'Ninguno';
+        const nextCount = Number(d.authorizedGroupsCount ?? 0);
+        if (loadGroupsFn && (d.state === 'CONNECTED' && lastConnectionState !== 'CONNECTED' || nextCount !== lastGroupsCount)) {
+          loadGroupsFn();
+        }
+        lastConnectionState = d.state;
+        lastGroupsCount = nextCount;
         const qrBox = document.getElementById('qr-container');
         if (d.state === 'WAITING_QR' && d.svg) {
           if (lastQrHash !== d.qrHash || !qrBox.querySelector('.qr-svg')) {
@@ -1071,6 +1148,76 @@ export function renderMainDashboardHtml(params: {
       } catch {}
     }
     setInterval(pollStatus, 4000);
+
+    // --- Per-group Pause Switch Control ---
+    if (hasGroups) {
+      function renderGroupsControl(groups) {
+        const container = document.getElementById('groups-control-list');
+        if (!container) return;
+        if (!groups || groups.length === 0) {
+          container.innerHTML = '<p class="muted small">Todavía no hay grupos autorizados cargados. Conectá WhatsApp o tocá "Actualizar grupos".</p>';
+          return;
+        }
+        container.innerHTML = groups.map(g => {
+          const active = !g.isPaused;
+          const badgeCls = active ? 'ok' : 'warn';
+          const badgeTxt = active ? 'Activo' : 'Pausado';
+          const switchLabel = active ? 'Respondiendo' : 'Pausado';
+          return '<div class="group-row">' +
+            '<div class="group-meta">' +
+              '<strong>' + escText(g.groupName || 'Grupo') + '</strong>' +
+              '<span class="sub">' + escText(g.groupJid) + '</span>' +
+            '</div>' +
+            '<div class="group-actions">' +
+              '<span class="badge ' + badgeCls + '">' + badgeTxt + '</span>' +
+              '<label class="switch">' +
+                '<input type="checkbox" role="switch" data-group-toggle="' + escText(g.groupJid) + '" aria-label="Respuestas en ' + escText(g.groupName || g.groupJid) + '"' + (active ? ' checked' : '') + ' />' +
+                '<span class="switch-track"></span>' +
+                '<span>' + switchLabel + '</span>' +
+              '</label>' +
+            '</div>' +
+          '</div>';
+        }).join('');
+        container.querySelectorAll('[data-group-toggle]').forEach(inp => {
+          inp.addEventListener('change', async () => {
+            const groupJid = inp.dataset.groupToggle;
+            const paused = !inp.checked;
+            inp.disabled = true;
+            try {
+              const res = await fetch('/api/groups/pause', {
+                method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+                body: JSON.stringify({ groupJid, paused })
+              });
+              const data = await res.json();
+              if (res.ok) {
+                renderGroupsControl(data.groups || []);
+                showToast(paused ? 'Respuestas pausadas en el grupo' : 'Respuestas reactivadas en el grupo', paused ? 'warn' : 'ok');
+              } else {
+                showToast('Error: ' + (data.error || 'no se pudo actualizar'), 'err');
+                inp.checked = !inp.checked;
+                inp.disabled = false;
+              }
+            } catch {
+              showToast('Error de red actualizando grupo', 'err');
+              inp.checked = !inp.checked;
+              inp.disabled = false;
+            }
+          });
+        });
+      }
+      async function loadGroups() {
+        try {
+          const res = await fetch('/api/groups', { headers: { Accept: 'application/json' } });
+          if (!res.ok) return;
+          const data = await res.json();
+          renderGroupsControl(data.groups || []);
+        } catch {}
+      }
+      loadGroupsFn = loadGroups;
+      const btnRefGrp = document.getElementById('btn-refresh-groups');
+      if (btnRefGrp) btnRefGrp.addEventListener('click', loadGroups);
+      loadGroups();
+    }
 
     // --- Shared Embedding Stats & Sync ---
     async function refreshEmbeddingStats() {

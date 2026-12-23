@@ -16,9 +16,9 @@ This skill defines the mandatory workflow for introducing code changes, committi
 Whenever introducing changes or fixes:
 
 ### Step 1: Versioning & Changelog
-1. Bump the version in `package.json` following Semantic Versioning (e.g. `1.2.0`).
+1. Bump the version in `package.json` following Semantic Versioning (e.g. `2.0.1`).
 2. Update `src/config/changelog.ts`:
-   - Set `CURRENT_VERSION` to the new version with release date, title, `highlights` (new features), and `fixes` (resolved bugs).
+   - Set `CURRENT_VERSION` to the new version with release date, title, `broadcast: true`, concise user-friendly `highlights` (new features), and `fixes` (resolved bugs).
    - Move previous release to `CHANGELOG_HISTORY`.
 3. Update `CHANGELOG.md` at repository root with human-readable markdown notes.
 
@@ -51,10 +51,8 @@ git merge develop
 git push origin main
 ```
 
-### Step 4: Production Deployment & Update Broadcasting
+### Step 4: Production Deployment & Automatic Update Broadcasting
 - Pushing to `main` automatically runs GitHub Actions on the VPS runner.
 - The workflow pulls changes, builds TypeScript, and executes `pm2 restart bot-evv`.
-- **Silent Boot (No Auto-Spam):** By default, bot restarts on `main` do NOT automatically broadcast updates to groups. This allows developers to work iteratively, committing fixes and features without spamming the groups on every reboot.
-- **On-Demand Feature Broadcast:** When the developer/user decides to announce the accumulated changes:
-  - The admin can run `/novedades broadcast` (or `/version broadcast`) in WhatsApp (from group or private DM).
-  - Or the user can instruct the coding assistant: *"ahora envía el resumen de features y que se mande la versión al grupo"*.
+- **Automatic Changelog Announcement (Enabled by default):** Every release MUST set `broadcast: true` in `CURRENT_VERSION` with a concise summary of changes. On connect (`connection === 'open'`), the bot sends the update message **once per active, non-paused group** (persisted in `system_config` as `last_broadcast_version:<groupJid>`). If a group is paused from the web dashboard, the announcement is deferred until it is unpaused.
+- **On-Demand Feature Broadcast:** The admin can also run `/novedades broadcast` (or `/version broadcast`) manually in WhatsApp at any time.

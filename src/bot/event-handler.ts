@@ -88,6 +88,10 @@ export class EventHandler {
     this.burstBuffer.dispose();
   }
 
+  public cancelPendingBurst(groupJid: string): void {
+    this.burstBuffer.cancel(groupJid);
+  }
+
   public async handleMessage(msg: WAMessage): Promise<void> {
     const msgId = msg.key.id;
     const remoteJid = msg.key.remoteJid || '';
@@ -201,6 +205,12 @@ export class EventHandler {
       }
 
       this.config.statsRepo.recordMessage(remoteJid, senderJid, pushName, timestamp);
+    }
+
+    // Pausa manual de respuestas por grupo: seguimos guardando mensajes en silencio, pero no respondemos
+    if (isGroup && this.config.guardrailsService?.isGroupPaused(remoteJid)) {
+      this.burstBuffer.cancel(remoteJid);
+      return;
     }
 
     const sock = this.config.getSocket();
@@ -595,6 +605,7 @@ export class EventHandler {
    */
   private async handleBurstFlush(groupJid: string, items: PendingBurstItem[]): Promise<void> {
     if (!this.config.interactionRouter || items.length === 0) return;
+    if (this.config.guardrailsService?.isGroupPaused(groupJid)) return;
 
     const sock = this.config.getSocket();
     if (!sock) return;

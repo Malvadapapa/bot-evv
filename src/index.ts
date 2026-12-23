@@ -319,7 +319,8 @@ const schedulerAdapter: SchedulerTargetAdapter = {
   },
   deauthorizeGroup: (groupJid: string) => {
     guardrailsService.deauthorizeGroup(groupJid);
-  }
+  },
+  isGroupPaused: (groupJid: string) => guardrailsService.isGroupPaused(groupJid)
 };
 
 const scheduler = new SchedulerService(
@@ -621,6 +622,17 @@ const statusServer = new StatusServer({
     });
   },
   deleteMemory: (id) => memoryRepo.delete(id),
+  listGroups: () => guardrailsService.getAllAuthorizedGroups(),
+  setGroupPaused: async (groupJid, paused) => {
+    const ok = guardrailsService.setGroupPaused(groupJid, paused);
+    if (ok && paused) {
+      eventHandler.cancelPendingBurst(groupJid);
+    }
+    if (ok && !paused && connectionState === 'CONNECTED') {
+      void announceChangelogIfNeeded([groupJid]).catch(() => {});
+    }
+    return { ok, isPaused: paused, groups: guardrailsService.getAllAuthorizedGroups() };
+  },
   getEmbeddingStats: () => {
     const targetGroup = env.TARGET_GROUP_JID || guardrailsService.getAllAuthorizedGroups()[0]?.groupJid || '';
     if (!targetGroup) return { total: 0, withLocal: 0, withGemini: 0 };
@@ -644,6 +656,68 @@ console.log(`🧠 Meta AI Bridge:       utilidades=${env.META_AI_UTILITY_TASKS},
 console.log(`📰 Noticias a las 08:00: ${env.MORNING_NEWS_ENABLED ? 'activadas' : 'desactivadas (solo /noticias)'}`);
 console.log(`🧪 DRY_RUN:              ${env.DRY_RUN}`);
 console.log('======================================================\n');
+
+// Difusión automática por grupo cuando hay una nueva versión (respeta grupos pausados)
+async function announceChangelogIfNeeded(targetGroupJids?: string[]): Promise<void> {
+  const shouldBroadcast =
+    CURRENT_VERSION.broadcast === true ||
+    guardrailsRepo.getConfig('auto_broadcast_on_start', 'false') === 'true';
+  if (!shouldBroadcast) {
+    console.log(
+      'ℹ️ [Changelog] Difusión automática al inicio desactivada. Usar /novedades broadcast para difundir cuando se decida.'
+    );
+    return;
+  }
+
+  const today = getTodayCordoba();
+  const globalLastVersion = guardrailsRepo.getConfig('last_broadcast_version', '');
+  const globalLastDate = guardrailsRepo.getConfig('last_broadcast_date', '');
+  const filterSet = targetGroupJids && targetGroupJids.length > 0 ? new Set(targetGroupJids) : null;
+
+  const groups = guardrailsService.getAllAuthorizedGroups();
+  let sentCount = 0;
+
+  for (const grp of groups) {
+    if (filterSet && !filterSet.has(grp.groupJid)) continue;
+    if (grp.isPaused) {
+      console.log(`🔇 [Changelog] Grupo "${grp.groupName}" pausado; anuncio v${CURRENT_VERSION.version} postergado.`);
+      continue;
+    }
+
+    const grpLastVersion = guardrailsRepo.getConfig(`last_broadcast_version:${grp.groupJid}`, '');
+    const grpLastDate = guardrailsRepo.getConfig(`last_broadcast_date:${grp.groupJid}`, '');
+    const alreadyAnnounced =
+      grpLastVersion === CURRENT_VERSION.version ||
+      (!grpLastVersion && globalLastVersion === CURRENT_VERSION.version);
+
+    if (alreadyAnnounced) continue;
+
+    const effectiveLastVersion = grpLastVersion || globalLastVersion;
+    const effectiveLastDate = grpLastDate || globalLastDate;
+    const isContinuation = effectiveLastDate === today && effectiveLastVersion !== '';
+    const updateMsg = buildUpdateBroadcastMessage(CURRENT_VERSION, isContinuation);
+
+    try {
+      const sent = await scheduler.sendMessageToGroup(grp.groupJid, updateMsg);
+      if (sent) {
+        guardrailsRepo.setConfig(`last_broadcast_version:${grp.groupJid}`, CURRENT_VERSION.version);
+        guardrailsRepo.setConfig(`last_broadcast_date:${grp.groupJid}`, today);
+        guardrailsRepo.setConfig('last_broadcast_version', CURRENT_VERSION.version);
+        guardrailsRepo.setConfig('last_broadcast_date', today);
+        sentCount++;
+        if (groups.length > 1) {
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+      }
+    } catch (err: any) {
+      console.warn(`⚠️ [Changelog] Error enviando novedades a ${grp.groupJid}:`, err?.message || err);
+    }
+  }
+
+  if (sentCount > 0) {
+    console.log(`✅ [Changelog] Novedades v${CURRENT_VERSION.version} enviadas a ${sentCount} grupo(s).`);
+  }
+}
 
 // Validación de arranque: al menos un proveedor de IA debe estar disponible
 if (!env.AI_API_KEY && !env.GEMINI_API_KEY && !(env.META_AI_FALLBACK_CHAT && metaAiProvider.isConfigured)) {
@@ -765,6 +839,11 @@ async function startBot(): Promise<void> {
               );
               guardrailsService.deauthorizeGroup(grp.groupJid);
               cleanedCount++;
+            } else {
+              const liveSubject = participatingGroups[grp.groupJid]?.subject;
+              if (liveSubject && liveSubject.trim() && liveSubject !== grp.groupName) {
+                guardrailsService.updateGroupName(grp.groupJid, liveSubject);
+              }
             }
           }
           if (cleanedCount > 0) {
@@ -775,30 +854,10 @@ async function startBot(): Promise<void> {
         }
       }, 4000);
 
-      // Difusión automática de novedades (desactivada por defecto)
+      // Difusión automática de novedades (una vez por grupo, respeta grupos pausados)
       setTimeout(async () => {
         try {
-          const shouldBroadcast =
-            CURRENT_VERSION.broadcast === true ||
-            guardrailsRepo.getConfig('auto_broadcast_on_start', 'false') === 'true';
-          if (!shouldBroadcast) {
-            console.log(
-              'ℹ️ [Changelog] Difusión automática al inicio desactivada. Usar /novedades broadcast para difundir cuando se decida.'
-            );
-            return;
-          }
-          const lastVersion = guardrailsRepo.getConfig('last_broadcast_version', '');
-          const lastDate = guardrailsRepo.getConfig('last_broadcast_date', '');
-          const today = getTodayCordoba();
-
-          if (lastVersion !== CURRENT_VERSION.version) {
-            const isContinuation = lastDate === today && lastVersion !== '';
-            const updateMsg = buildUpdateBroadcastMessage(CURRENT_VERSION, isContinuation);
-            const sent = await scheduler.broadcastCustomMessage(updateMsg);
-            guardrailsRepo.setConfig('last_broadcast_version', CURRENT_VERSION.version);
-            guardrailsRepo.setConfig('last_broadcast_date', today);
-            console.log(`✅ [Changelog] Novedades v${CURRENT_VERSION.version} enviadas a ${sent.length} grupo(s).`);
-          }
+          await announceChangelogIfNeeded();
         } catch (err: any) {
           console.warn('⚠️ [Changelog] Error difundiendo novedades:', err?.message || err);
         }

@@ -131,6 +131,12 @@ test('Dashboard Management Tab: Prompts, Birthdays, Aliases & Memories Tests', a
         return 'inserted';
       },
       deleteMemory: (id) => memoryRepo.delete(id),
+      listGroups: () => guardrailsService.getAllAuthorizedGroups(),
+      setGroupPaused: (jid, paused) => ({
+        ok: guardrailsService.setGroupPaused(jid, paused),
+        isPaused: paused,
+        groups: guardrailsService.getAllAuthorizedGroups()
+      }),
       getEmbeddingStats: () => memoryRepo.getEmbeddingStats(groupJid),
       syncEmbeddings: async (target) => {
         const items = memoryRepo.getByGroup(groupJid);
@@ -161,12 +167,15 @@ test('Dashboard Management Tab: Prompts, Birthdays, Aliases & Memories Tests', a
       assert.strictEqual((await fetch(`${base}/api/memories`)).status, 401);
       assert.strictEqual((await fetch(`${base}/api/memories/embedding-stats`)).status, 401);
       assert.strictEqual((await fetch(`${base}/api/memories/sync-embeddings`, { method: 'POST', body: '{}' })).status, 401);
+      assert.strictEqual((await fetch(`${base}/api/groups`)).status, 401);
+      assert.strictEqual((await fetch(`${base}/api/groups/pause`, { method: 'POST', body: '{}' })).status, 401);
 
-      // HTML contains accessible sidebar with all 6 views
+      // HTML contains accessible sidebar with all 6 views and dynamic group pause control
       const html = await (await fetch(`${base}/`, { headers: { Authorization: `Bearer ${token}`, Accept: 'text/html' } })).text();
       assert.match(html, /role="navigation"/);
       assert.match(html, /role="tabpanel"/);
       assert.match(html, /aria-current="page"/);
+      assert.match(html, /id="groups-control-list"/);
       assert.match(html, /data-view="status"/);
       assert.match(html, /data-view="models"/);
       assert.match(html, /data-view="metrics"/);
@@ -237,6 +246,33 @@ test('Dashboard Management Tab: Prompts, Birthdays, Aliases & Memories Tests', a
 
       await fetch(`${base}/api/memories?id=${encodeURIComponent(mList[0].id)}`, { method: 'DELETE', headers });
       assert.strictEqual(memoryRepo.getByGroup(groupJid).length, 0);
+
+      // Groups list + pause/resume toggle
+      const gList1 = ((await (await fetch(`${base}/api/groups`, { headers })).json()) as any).groups;
+      assert.strictEqual(gList1.length, 1);
+      assert.strictEqual(gList1[0].isPaused, false);
+
+      const pauseRes = (await (
+        await fetch(`${base}/api/groups/pause`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ groupJid, paused: true })
+        })
+      ).json()) as any;
+      assert.strictEqual(pauseRes.ok, true);
+      assert.strictEqual(pauseRes.isPaused, true);
+      assert.strictEqual(guardrailsService.isGroupPaused(groupJid), true);
+
+      const resumeRes = (await (
+        await fetch(`${base}/api/groups/pause`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ groupJid, paused: false })
+        })
+      ).json()) as any;
+      assert.strictEqual(resumeRes.ok, true);
+      assert.strictEqual(resumeRes.isPaused, false);
+      assert.strictEqual(guardrailsService.isGroupPaused(groupJid), false);
     } finally {
       await srv.stop();
       db.close();

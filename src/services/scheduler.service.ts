@@ -28,6 +28,7 @@ export interface SchedulerTargetAdapter {
   getGroupParticipants?(groupJid: string): Promise<string[]>;
   getBotCleanJid(): string;
   deauthorizeGroup?(groupJid: string): void;
+  isGroupPaused?(groupJid: string): boolean;
 }
 
 
@@ -198,6 +199,18 @@ export class SchedulerService {
     }
   }
 
+  private isPaused(groupJid: string): boolean {
+    if (this.adapter.isGroupPaused?.(groupJid)) return true;
+    if (this.guardrailsService?.isGroupPaused(groupJid)) return true;
+    return false;
+  }
+
+  public async sendMessageToGroup(groupJid: string, text: string): Promise<boolean> {
+    if (this.isPaused(groupJid)) return false;
+    await this.adapter.sendMessage(groupJid, text);
+    return true;
+  }
+
   /**
    * Revisa y entrega recordatorios que hayan alcanzado su tiempo objetivo (precisión de segundos)
    */
@@ -207,6 +220,7 @@ export class SchedulerService {
       const now = Date.now();
       const dueReminders = this.reminderService.getDueReminders(now);
       for (const reminder of dueReminders) {
+        if (this.isPaused(reminder.groupJid)) continue;
         try {
           const delivery = this.reminderService.formatDeliveryMessage(reminder);
           const mentions = [...delivery.mentions];
@@ -301,6 +315,7 @@ export class SchedulerService {
       if (isMorningWindow) {
         let morningNews: import('./news.service.js').TechNewsItem[] | undefined;
         for (const targetGroupJid of targetGroups) {
+          if (this.isPaused(targetGroupJid)) continue;
           const jobKey = `daily_morning_message:${targetGroupJid}:${today}`;
           if (!this.jobExecutionRepo.isJobExecuted(jobKey)) {
             try {
@@ -329,6 +344,7 @@ export class SchedulerService {
       // 3. Aviso Preventivo de Cumpleaños de Mañana (12:00)
       if (timeStr === '12:00') {
         for (const targetGroupJid of targetGroups) {
+          if (this.isPaused(targetGroupJid)) continue;
           try {
             const advanceNotice = this.birthdayService.getTomorrowAdvanceNotification(targetGroupJid, now);
             if (advanceNotice) {
@@ -354,6 +370,7 @@ export class SchedulerService {
       // 3b. Saludos Festivos Nocturnos (24 de diciembre y 31 de diciembre, 20:00 a 22:59)
       if (this.holidayService && hour >= 20 && hour < 23) {
         for (const targetGroupJid of targetGroups) {
+          if (this.isPaused(targetGroupJid)) continue;
           try {
             const holidayMsg = await this.holidayService.getEveningHolidayMessage(targetGroupJid, now);
             if (holidayMsg) {
@@ -378,6 +395,7 @@ export class SchedulerService {
       if (this.options.inactivityEnabled !== false && (minute === 0 || minute === 30)) {
         const botJid = this.adapter.getBotCleanJid();
         for (const targetGroupJid of targetGroups) {
+          if (this.isPaused(targetGroupJid)) continue;
           try {
             const inactivityResult = await this.inactivityService.evaluateInactivityNudge(targetGroupJid, botJid, now);
             if (inactivityResult) {
@@ -519,6 +537,7 @@ export class SchedulerService {
     const groups = this.getTargetGroups();
     const sentGroups: string[] = [];
     for (const jid of groups) {
+      if (this.isPaused(jid)) continue;
       try {
         await this.adapter.sendMessage(jid, text);
         sentGroups.push(jid);

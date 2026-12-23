@@ -12,26 +12,43 @@ export interface ReleaseNote {
 }
 
 export const CURRENT_VERSION: ReleaseNote = {
-  version: '2.0.0',
+  version: '2.0.1',
   date: '23/12/2026',
-  title: 'Rediseño v2: Dashboard Sidebar, Groq+Gemini con topes, RAG Dual, /resumen por tramos y Mequetrefe',
-  broadcast: false,
+  title: 'Mequetrefe v2.0: nueva personalidad, memoria inteligente, /resumen mejorado y control por grupo',
+  broadcast: true,
   highlights: [
-    'Dashboard web accesible con sidebar lateral de 6 vistas (/, /status, /qr) protegido por DASHBOARD_TOKEN: QR SVG en vivo, selector dinámico de modelos, observabilidad IA, 11 prompts editables (Master-Detail con auto-guardado y restablecer) y CRUD de cumpleaños, apodos y recuerdos RAG',
-    'Nueva cadena IA con costos controlados: Groq (qwen/qwen3.8-27b) primario con fallback automático y circuit breaker a Gemini (gemini-3.1-flash-lite), topes diarios independientes (Groq, Gemini Chat y Gemini Embeddings) y auto-split ante HTTP 413/TPM',
-    'RAG dual en SQLite sin pérdida de contexto (memory_items + FTS5 + vectores local 256d gratis y gemini alternables + sincronización), consolidación incremental nocturna y en silencio, filtro estricto de privacidad y cooldown anti-repetición de 72h',
-    '/resumen reparado por tramos con presupuesto de tokens (35 msgs / 5500 chars), fix del inicio del día Córdoba y guardado de checkpoint tras cada fragmento, más Idle Worker en momentos de silencio (IDLE_PROCESSING_ENABLED)',
-    'Router semántico con debounce de ráfagas (5s), 5 intents válidos (greeting, congrats, support, topic_hook, banter), silencio nocturno espontáneo (01:00–08:00) y protocolo [SILENCIO]',
-    'Nueva personalidad de mascota virtual cordobesa con inyección de [HORA ACTUAL], saludos festivos 24/12 y 31/12 + 6 notas matutinas, saludo de las 08:00 sin noticias automáticas (siguen con /noticias) y 50 frases renovadas de /horoscopo con rotación shuffle-bag'
+    'Nueva personalidad de mascota virtual cordobesa: más compinche, comilón (se nota el hambre según la hora de Córdoba) y empático cuando alguien tuvo un mal día',
+    'Memoria inteligente del grupo: ahora recuerda gustos, charlas y chistes internos blancos de forma natural sin ser invasivo',
+    '/resumen completamente reparado: procesa la charla de hoy por tramos para no cortarse ni mezclarse con días anteriores',
+    'Saludos especiales para la noche del 24/12 y un mensaje distinto el 31/12, mañanas más limpias sin noticias automáticas (siguen con /noticias) y /horoscopo renovado con 50 frases nuevas',
+    'Panel web de control con switch para pausar o reactivar respuestas por grupo en vivo (siguiendo la lectura en silencio)'
   ],
   fixes: [
-    'Corregida vulnerabilidad de permisos admin por pushName y eliminados LIDs/teléfonos personales hardcodeados del repositorio',
-    'Corregido bug donde ADMIN_PHONE_SUFFIX se pasaba como JID del bot en ReminderService y el bug de /resumen que traía mensajes desde timestamp 0',
-    'Recuperación automática de QR cuando WhatsApp devuelve LOGGED_OUT (401), reconexión con backoff exponencial (2s → 60s), declaración de @hapi/boom y qrcode en package.json y limpieza de código legacy'
+    'Corregida la recuperación automática de QR y reconexión estable ante cortes de WhatsApp',
+    'Ajustes de estabilidad y límites automáticos en las consultas de IA para respuestas más confiables',
+    'Seguridad reforzada en permisos de administración y limpieza interna'
   ]
 };
 
 export const CHANGELOG_HISTORY: ReleaseNote[] = [
+  {
+    version: '2.0.0',
+    date: '23/12/2026',
+    title: 'Rediseño v2: Dashboard Sidebar, Groq+Gemini con topes, RAG Dual, /resumen por tramos y Mequetrefe',
+    highlights: [
+      'Dashboard web accesible con sidebar lateral de 6 vistas (/, /status, /qr) protegido por DASHBOARD_TOKEN: QR SVG en vivo, selector dinámico de modelos, observabilidad IA, 11 prompts editables (Master-Detail con auto-guardado y restablecer) y CRUD de cumpleaños, apodos y recuerdos RAG',
+      'Nueva cadena IA con costos controlados: Groq (qwen/qwen3.8-27b) primario con fallback automático y circuit breaker a Gemini (gemini-3.1-flash-lite), topes diarios independientes (Groq, Gemini Chat y Gemini Embeddings) y auto-split ante HTTP 413/TPM',
+      'RAG dual en SQLite sin pérdida de contexto (memory_items + FTS5 + vectores local 256d gratis y gemini alternables + sincronización), consolidación incremental nocturna y en silencio, filtro estricto de privacidad y cooldown anti-repetición de 72h',
+      '/resumen reparado por tramos con presupuesto de tokens (35 msgs / 5500 chars), fix del inicio del día Córdoba y guardado de checkpoint tras cada fragmento, más Idle Worker en momentos de silencio (IDLE_PROCESSING_ENABLED)',
+      'Router semántico con debounce de ráfagas (5s), 5 intents válidos (greeting, congrats, support, topic_hook, banter), silencio nocturno espontáneo (01:00–08:00) y protocolo [SILENCIO]',
+      'Nueva personalidad de mascota virtual cordobesa con inyección de [HORA ACTUAL], saludos festivos 24/12 y 31/12 + 6 notas matutinas, saludo de las 08:00 sin noticias automáticas (siguen con /noticias) y 50 frases renovadas de /horoscopo con rotación shuffle-bag'
+    ],
+    fixes: [
+      'Corregida vulnerabilidad de permisos admin por pushName y eliminados LIDs/teléfonos personales hardcodeados del repositorio',
+      'Corregido bug donde ADMIN_PHONE_SUFFIX se pasaba como JID del bot en ReminderService y el bug de /resumen que traía mensajes desde timestamp 0',
+      'Recuperación automática de QR cuando WhatsApp devuelve LOGGED_OUT (401), reconexión con backoff exponencial (2s → 60s), declaración de @hapi/boom y qrcode en package.json y limpieza de código legacy'
+    ]
+  },
   {
     version: '1.2.8',
     date: '17/10/2026',

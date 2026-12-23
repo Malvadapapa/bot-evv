@@ -65,6 +65,13 @@ export interface ModelProbeResult {
   error?: string;
 }
 
+export interface ActiveGroupSummary {
+  groupJid: string;
+  groupName: string;
+  introSent: boolean;
+  isPaused: boolean;
+}
+
 export type MetricsRange = 'today' | '7d' | '30d' | 'all';
 
 export interface StatusServerConfig {
@@ -78,6 +85,13 @@ export interface StatusServerConfig {
   listModels?: (refresh?: boolean) => Promise<ModelCatalogResult>;
   testModels?: () => Promise<ModelProbeResult[]>;
   getAiMetrics?: (opts: { range: MetricsRange; onlyIssues: boolean }) => unknown;
+  listGroups?: () => ActiveGroupSummary[];
+  setGroupPaused?: (
+    groupJid: string,
+    paused: boolean
+  ) =>
+    | Promise<{ ok: boolean; isPaused: boolean; groups: ActiveGroupSummary[] }>
+    | { ok: boolean; isPaused: boolean; groups: ActiveGroupSummary[] };
   // Tab 4: Prompts & Group Management
   listPrompts?: () => Array<{
     key: string;
@@ -190,6 +204,11 @@ const memorySchema = z.object({
   content: z.string().min(5).max(300),
   tags: z.string().max(200).optional().default(''),
   importance: z.number().int().min(1).max(5).optional().default(3)
+});
+
+const groupPauseSchema = z.object({
+  groupJid: z.string().min(5).max(150),
+  paused: z.boolean()
 });
 
 const COOKIE_NAME = 'mequetrefe_dash';
@@ -412,7 +431,8 @@ export class StatusServer {
           this.config.listBirthdays ||
           this.config.listAliases ||
           this.config.listMemories
-      )
+      ),
+      hasGroups: Boolean(this.config.listGroups && this.config.setGroupPaused)
     });
   }
 
@@ -529,6 +549,33 @@ export class StatusServer {
     if (method === 'POST' && pathname === '/api/models/test') {
       if (!this.config.testModels) return this.sendJson(res, 404, { error: 'Not configured' });
       return this.sendJson(res, 200, { ok: true, results: await this.config.testModels() });
+    }
+
+    if (method === 'GET' && pathname === '/api/groups') {
+      if (!this.config.listGroups) return this.sendJson(res, 404, { error: 'Not configured' });
+      return this.sendJson(res, 200, { groups: this.config.listGroups() });
+    }
+
+    if (method === 'POST' && pathname === '/api/groups/pause') {
+      if (!this.config.setGroupPaused) return this.sendJson(res, 404, { error: 'Not configured' });
+      let body: unknown;
+      try {
+        body = await this.readJsonBody(req);
+      } catch {
+        return this.sendJson(res, 400, { error: 'JSON inválido' });
+      }
+      const parsed = groupPauseSchema.safeParse(body);
+      if (!parsed.success) return this.sendJson(res, 400, { error: 'Datos de grupo inválidos' });
+      const result = await this.config.setGroupPaused(parsed.data.groupJid, parsed.data.paused);
+      if (!result.ok) {
+        return this.sendJson(res, 404, { error: 'Grupo no encontrado', groups: result.groups });
+      }
+      return this.sendJson(res, 200, {
+        ok: true,
+        groupJid: parsed.data.groupJid,
+        isPaused: result.isPaused,
+        groups: result.groups
+      });
     }
 
     if (method === 'GET' && pathname === '/api/ai-metrics') {

@@ -328,4 +328,79 @@ test('Burst Debouncer, Semantic Interaction Router & [SILENCIO] Tests', async (t
     env.eventHandler.dispose();
     env.db.close();
   });
+
+  await t.test('7. Paused group records messages passively but silences mentions, commands, and bursts', async () => {
+    const env = createEnv(async () => ({
+      shouldReply: true,
+      intent: 'topic_hook',
+      targetUser: null,
+      topic: 'música',
+      confidence: 0.95
+    }), 'No debería salir');
+
+    env.guardrailsService.setGroupPaused(groupJid, true);
+
+    const originalDateNow = Date.now;
+    Date.now = () => daytimeMs;
+    try {
+      // Passive message
+      await env.eventHandler.handleMessage({
+        key: { id: 'pz-1', remoteJid: groupJid, fromMe: false, participant: 'u1@s.whatsapp.net' },
+        message: { conversation: 'mensaje pasivo en grupo pausado' },
+        messageTimestamp: daytimeMs,
+        pushName: 'User1'
+      } as any);
+
+      // Direct mention
+      await env.eventHandler.handleMessage({
+        key: { id: 'pz-2', remoteJid: groupJid, fromMe: false, participant: 'u1@s.whatsapp.net' },
+        message: {
+          extendedTextMessage: {
+            text: '@5493510000001 hola estás?',
+            contextInfo: { mentionedJid: ['5493510000001@s.whatsapp.net'] }
+          }
+        },
+        messageTimestamp: daytimeMs + 100,
+        pushName: 'User1'
+      } as any);
+
+      // Explicit command
+      await env.eventHandler.handleMessage({
+        key: { id: 'pz-3', remoteJid: groupJid, fromMe: false, participant: 'u1@s.whatsapp.net' },
+        message: { conversation: '/top' },
+        messageTimestamp: daytimeMs + 200,
+        pushName: 'User1'
+      } as any);
+
+      await new Promise((r) => setTimeout(r, 120));
+
+      assert.strictEqual(env.sentMessages.length, 0, 'Un grupo pausado no debe recibir respuestas');
+      assert.strictEqual(env.getRouterCalls(), 0, 'Un grupo pausado no debe consultar el router');
+      assert.strictEqual(env.getReplyCalls(), 0, 'Un grupo pausado no debe llamar a la IA');
+      // Passive ingestion still works
+      const savedMsgs = env.db.sqlite
+        .prepare('SELECT id FROM messages WHERE group_jid = ?')
+        .all(groupJid) as any[];
+      assert.strictEqual(savedMsgs.length, 3, 'Los mensajes deben seguir guardándose en silencio');
+
+      // Resume group -> direct mention replies again
+      env.guardrailsService.setGroupPaused(groupJid, false);
+      await env.eventHandler.handleMessage({
+        key: { id: 'pz-4', remoteJid: groupJid, fromMe: false, participant: 'u1@s.whatsapp.net' },
+        message: {
+          extendedTextMessage: {
+            text: '@5493510000001 ahora sí?',
+            contextInfo: { mentionedJid: ['5493510000001@s.whatsapp.net'] }
+          }
+        },
+        messageTimestamp: daytimeMs + 500,
+        pushName: 'User1'
+      } as any);
+      assert.strictEqual(env.sentMessages.length, 1);
+    } finally {
+      Date.now = originalDateNow;
+      env.eventHandler.dispose();
+      env.db.close();
+    }
+  });
 });

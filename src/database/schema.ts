@@ -104,7 +104,8 @@ CREATE TABLE IF NOT EXISTS authorized_groups (
   group_name TEXT NOT NULL,
   authorized_at INTEGER NOT NULL,
   authorized_by TEXT NOT NULL,
-  intro_sent INTEGER NOT NULL DEFAULT 0
+  intro_sent INTEGER NOT NULL DEFAULT 0,
+  is_paused INTEGER NOT NULL DEFAULT 0
 );
 
 -- 12. Solicitudes de Adhesión a Nuevos Grupos (Aprobación Admin / Timeout 12h)

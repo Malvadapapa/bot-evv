@@ -41,6 +41,11 @@ export class Database {
     } catch {
       // La columna ya existe, ignorar error
     }
+    try {
+      this.sqlite.exec('ALTER TABLE authorized_groups ADD COLUMN is_paused INTEGER NOT NULL DEFAULT 0;');
+    } catch {
+      // La columna ya existe, ignorar error
+    }
   }
 
   public static getInstance(dbPath?: string): Database {

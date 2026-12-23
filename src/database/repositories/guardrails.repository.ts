@@ -161,13 +161,44 @@ export class GuardrailsRepository {
     stmt.run(groupJid);
   }
 
-  public getAllAuthorizedGroups(): Array<{ groupJid: string; groupName: string; introSent: boolean }> {
+  public getAllAuthorizedGroups(): Array<{ groupJid: string; groupName: string; introSent: boolean; isPaused: boolean }> {
     const stmt = this.db.sqlite.prepare(`
-      SELECT group_jid as groupJid, group_name as groupName, intro_sent as introSent
+      SELECT group_jid as groupJid, group_name as groupName, intro_sent as introSent, is_paused as isPaused
       FROM authorized_groups
     `);
     const rows = stmt.all() as any[];
-    return rows.map((r) => ({ ...r, introSent: Boolean(r.introSent) }));
+    return rows.map((r) => ({
+      ...r,
+      introSent: Boolean(r.introSent),
+      isPaused: Boolean(r.isPaused)
+    }));
+  }
+
+  public isGroupPaused(groupJid: string): boolean {
+    if (!groupJid) return false;
+    const stmt = this.db.sqlite.prepare(`
+      SELECT is_paused as isPaused FROM authorized_groups WHERE group_jid = ? LIMIT 1
+    `);
+    const row = stmt.get(groupJid) as { isPaused: number } | undefined;
+    return Boolean(row && row.isPaused === 1);
+  }
+
+  public setGroupPaused(groupJid: string, paused: boolean): boolean {
+    if (!groupJid) return false;
+    const stmt = this.db.sqlite.prepare(`
+      UPDATE authorized_groups SET is_paused = ? WHERE group_jid = ?
+    `);
+    const res = stmt.run(paused ? 1 : 0, groupJid);
+    return Number(res.changes ?? 0) > 0;
+  }
+
+  public updateGroupName(groupJid: string, groupName: string): void {
+    const trimmed = (groupName || '').trim();
+    if (!groupJid || !trimmed) return;
+    const stmt = this.db.sqlite.prepare(`
+      UPDATE authorized_groups SET group_name = ? WHERE group_jid = ?
+    `);
+    stmt.run(trimmed, groupJid);
   }
 
   // ============================================================

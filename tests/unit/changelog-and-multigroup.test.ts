@@ -26,6 +26,8 @@ import { CommandService } from '../../src/services/command.service.js';
 
 test('Changelog, Multi-Group Scheduler & Context Isolation Suite', async (t) => {
   await t.test('1. Changelog template contains version, highlights, and fixes properly formatted', () => {
+    assert.equal(CURRENT_VERSION.version, '2.0.1');
+    assert.equal(CURRENT_VERSION.broadcast, true);
     const message = buildUpdateBroadcastMessage(CURRENT_VERSION);
     assert.match(message, new RegExp(`¡Mequetrefe se actualizó a la versión v${CURRENT_VERSION.version}!`));
     assert.match(message, /Novedades y Mejoras:/);

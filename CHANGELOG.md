@@ -4,6 +4,17 @@ Todas las novedades, mejoras y correcciones del bot de WhatsApp para grupos.
 
 ---
 
+## [v2.0.1] - 2026-12-23
+### ✨ Novedades y Mejoras
+- **Switch de pausa de respuestas por grupo en el panel web:** Nueva tarjeta dinámica en `Estado y QR` (`GET /api/groups`, `POST /api/groups/pause`) que sincroniza los nombres reales de los grupos activos al conectar WhatsApp y permite pausar/reactivar respuestas por grupo en SQLite (`authorized_groups.is_paused`) sin desconectar el bot ni dejar de guardar mensajes en silencio.
+- **Anuncio automático por grupo al actualizar:** Al conectarse con una nueva versión (`broadcast: true`), Mequetrefe envía una sola vez el resumen de novedades a cada grupo activo (postergándolo automáticamente en grupos pausados hasta que se reactiven).
+
+### 🔧 Correcciones
+- Si se pausa un grupo mientras hay una ráfaga en debounce, se cancela de inmediato para evitar respuestas tardías.
+- El `SchedulerService` respeta el estado pausado en saludos matutinos, avisos de cumpleaños, recordatorios, festivos e inactividad (sin marcar jobs como ejecutados ni perder recordatorios).
+
+---
+
 ## [v2.0.0] - 2026-12-23
 ### ✨ Novedades y Mejoras
 - **Dashboard web accesible con sidebar lateral de 6 vistas (`/`, `/status`, `/qr`):** Servidor HTTP nativo protegido por `DASHBOARD_TOKEN` (`crypto.timingSafeEqual`, cookie `HttpOnly; SameSite=Strict`, rate-limit) con QR SVG en vivo, selector dinámico de modelos (`ModelCatalogService`), observabilidad/telemetría IA (`ai_telemetry_logs`), editor **Master-Detail** de los 11 prompts del sistema/utilidades (con auto-guardado y restablecer uno/todos), CRUD de cumpleaños, apodos y recuerdos RAG, y notificaciones toast flotantes.

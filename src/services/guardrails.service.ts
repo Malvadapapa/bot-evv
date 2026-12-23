@@ -315,6 +315,18 @@ export class GuardrailsService {
     this.guardrailsRepo.deauthorizeGroup(groupJid);
   }
 
+  public isGroupPaused(groupJid: string): boolean {
+    return this.guardrailsRepo.isGroupPaused(groupJid);
+  }
+
+  public setGroupPaused(groupJid: string, paused: boolean): boolean {
+    return this.guardrailsRepo.setGroupPaused(groupJid, paused);
+  }
+
+  public updateGroupName(groupJid: string, groupName: string): void {
+    this.guardrailsRepo.updateGroupName(groupJid, groupName);
+  }
+
   public createGroupJoinRequest(
     groupJid: string,
     groupName: string,
@@ -518,7 +530,7 @@ export class GuardrailsService {
     return this.guardrailsRepo.findUserByAlias(aliasWord);
   }
 
-  public getAllAuthorizedGroups(): Array<{ groupJid: string; groupName: string; introSent: boolean }> {
+  public getAllAuthorizedGroups(): Array<{ groupJid: string; groupName: string; introSent: boolean; isPaused: boolean }> {
     return this.guardrailsRepo.getAllAuthorizedGroups();
   }
 
