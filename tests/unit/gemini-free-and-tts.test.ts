@@ -337,4 +337,56 @@ test('Gemini Free Fallback (cristian.poul), Emotional TTS & AQ Key Redaction', a
       db.close();
     }
   });
+
+  await t.test('7. GeminiProvider.synthesizeSpeech isolates style in speechMetadata (never leaks into text)', async () => {
+    const { GeminiProvider } = await import('../../src/ai/providers/gemini.provider.js');
+    const provider = new GeminiProvider('AQ.FakeTestOnlyKey_00000000', 'gemini-3.1-flash-lite');
+    const bodies: any[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (_url: any, init: any) => {
+      bodies.push(JSON.parse(init.body));
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: 'audio/wav',
+                      data: createSilentWav24k(80).toString('base64')
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 10, totalTokenCount: 15 }
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    try {
+      await provider.synthesizeSpeech('Hola banda!', {
+        modelOverride: 'gemini-3.8-flash-lite-tts',
+        styleInstruction: 'español argentino cordobés, alegre y festivo'
+      });
+      const part38 = bodies[0].contents[0].parts[0];
+      assert.strictEqual(part38.text, 'Hola banda!');
+      assert.deepStrictEqual(part38.speechMetadata, {
+        style: 'español argentino cordobés, alegre y festivo'
+      });
+
+      await provider.synthesizeSpeech('Hola banda!', {
+        modelOverride: 'gemini-2.5-flash-preview-tts',
+        styleInstruction: 'español argentino cordobés, alegre y festivo'
+      });
+      const part25 = bodies[1].contents[0].parts[0];
+      assert.strictEqual(part25.text, 'Hola banda!');
+      assert.strictEqual(part25.speechMetadata, undefined);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

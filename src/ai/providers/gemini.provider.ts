@@ -333,28 +333,60 @@ export class GeminiProvider implements AIProvider {
     const timeoutMs = options?.timeoutMs ?? 25_000;
     const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(modelToUse)}:generateContent?key=${encodeURIComponent(this.apiKey)}`;
     const style = (options?.styleInstruction || '').trim();
-    const promptText = style
-      ? `${style}\n\nDecí exactamente este texto (sin agregar ni quitar palabras):\n${cleaned}`
-      : cleaned;
+    const supportsSpeechMetadata = !/gemini-2\.5-/i.test(modelToUse);
 
-    try {
-      console.log(`🎙️ [${this.name}] Sintetizando voz emocional con ${modelToUse} (${voiceName})...`);
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ role: 'user', parts: [{ text: promptText }] }],
-          generationConfig: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: { voiceName }
-              }
+    const makeRequestBody = (includeStyleMetadata: boolean) => {
+      const part: Record<string, unknown> = { text: cleaned };
+      if (includeStyleMetadata && style) {
+        part.speechMetadata = { style };
+      }
+      return {
+        contents: [{ role: 'user', parts: [part] }],
+        generationConfig: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName }
             }
           }
-        }),
+        }
+      };
+    };
+
+    try {
+      const useMetadata = Boolean(supportsSpeechMetadata && style);
+      console.log(`🎙️ [${this.name}] Sintetizando voz emocional con ${modelToUse} (${voiceName})...`);
+      let response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(makeRequestBody(useMetadata)),
         signal: AbortSignal.timeout(timeoutMs)
       });
+
+      if (!response.ok && useMetadata && response.status === 400) {
+        const errPreview = await response.text().catch(() => '');
+        if (errPreview.toLowerCase().includes('speech metadata')) {
+          console.warn(
+            `⚠️ [${this.name}] ${modelToUse} no soporta speechMetadata; reintentando solo con texto literal.`
+          );
+          response = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(makeRequestBody(false)),
+            signal: AbortSignal.timeout(timeoutMs)
+          });
+        } else {
+          const retryAfterMs =
+            parseRetryAfterMs(response.headers?.get?.('retry-after')) ??
+            parseRetryAfterFromErrorBody(errPreview);
+          throw new ProviderError(`HTTP ${response.status} en ${this.name} TTS: ${errPreview}`, {
+            provider: this.name,
+            statusCode: response.status,
+            isRateLimit: false,
+            retryAfterMs
+          });
+        }
+      }
 
       if (!response.ok) {
         const errText = await response.text().catch(() => '');

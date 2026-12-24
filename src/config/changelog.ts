@@ -12,20 +12,32 @@ export interface ReleaseNote {
 }
 
 export const CURRENT_VERSION: ReleaseNote = {
-  version: '2.5.3',
+  version: '2.5.4',
   date: '24/12/2026',
-  title: 'Vista unificada de Gemini Gratis y APIs personalizadas (OpenRouter) en Modelos IA y RAG',
+  title: 'Fix de voz con emociones: el audio ya no lee el prompt de estilo',
   broadcast: true,
   highlights: [
-    'Ahora tanto Gemini Gratis (modelo + topes de chat y voz) como las APIs personalizadas/OpenRouter aparecen directamente dentro de la pestaña "Modelos IA y RAG", además de Observabilidad IA',
-    'Las tarjetas de OpenRouter y otras APIs permiten editar, probar o pausar cada proveedor en caliente desde ambas pestañas'
+    'Ahora la emoción y el acento cordobés se envían separados en speechMetadata.style (nativo de Gemini 3.8 TTS), dejando únicamente el texto literal en el guion del audio'
   ],
   fixes: [
-    'Sincronización automática entre los modales de Observabilidad IA y los campos de Modelos IA y RAG'
+    'Corregido el bug por el cual Gemini Flash TTS leía en voz alta la instrucción de estilo junto con la frase',
+    'Compatibilidad limpia con modelos gemini-2.5-* (reintento automático sin metadata si no la soportan)'
   ]
 };
 
 export const CHANGELOG_HISTORY: ReleaseNote[] = [
+  {
+    version: '2.5.3',
+    date: '24/12/2026',
+    title: 'Vista unificada de Gemini Gratis y APIs personalizadas (OpenRouter) en Modelos IA y RAG',
+    highlights: [
+      'Ahora tanto Gemini Gratis (modelo + topes de chat y voz) como las APIs personalizadas/OpenRouter aparecen directamente dentro de la pestaña "Modelos IA y RAG", además de Observabilidad IA',
+      'Las tarjetas de OpenRouter y otras APIs permiten editar, probar o pausar cada proveedor en caliente desde ambas pestañas'
+    ],
+    fixes: [
+      'Sincronización automática entre los modales de Observabilidad IA y los campos de Modelos IA y RAG'
+    ]
+  },
   {
     version: '2.5.2',
     date: '24/12/2026',

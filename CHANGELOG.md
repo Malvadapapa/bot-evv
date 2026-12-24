@@ -4,6 +4,14 @@ Todas las novedades, mejoras y correcciones del bot de WhatsApp para grupos.
 
 ---
 
+## [v2.5.4] - 2026-12-24
+### 🔧 Correcciones
+- **Fix de lectura del prompt en Gemini Flash TTS:** Ahora `GeminiProvider.synthesizeSpeech()` envía únicamente el texto literal en `parts[0].text` y separa la emoción/estilo en `parts[0].speechMetadata.style` (soportado por Gemini 3.8+ TTS, verificado vía transcripción con Whisper).
+- **Compatibilidad con `gemini-2.5-*`:** Omite `speechMetadata` en modelos 2.5 y reintenta automáticamente sin metadata ante un `HTTP 400`, sin concatenar nunca instrucciones al texto.
+- Descriptores de `inferArgentineEmotionDirective()` acortados para `speechMetadata.style`.
+
+---
+
 ## [v2.5.3] - 2026-12-24
 ### ✨ Novedades y Mejoras
 - **Vista unificada en `Modelos IA y RAG`:** Agregado selector de **`Gemini Gratis`**, topes de **`Gemini Gratis / día`** y **`Gemini Voz Emociones / día`**, y la sección **`APIs de Respaldo / Personalizadas (OpenRouter, etc.)`** con tarjetas editables y botón **`+ Agregar API`**.

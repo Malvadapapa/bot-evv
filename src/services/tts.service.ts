@@ -122,21 +122,21 @@ export function inferArgentineEmotionDirective(rawText: string, customStyle?: st
   }
   const t = (rawText || '').toLowerCase();
   if (/\b(garr[oó]n|lo siento|fuerza|ac[aá] estamos|ya va a mejorar|abrazo|triste|mal d[ií]a|pech[aá] fuerte)\b|😢|🥲|🫂|❤/i.test(t)) {
-    return 'Hablá en español argentino cordobés con tono empático, tranquilo, cálido y sincero, sin chistes ni exageraciones.';
+    return 'español argentino cordobés, empático, cálido y tranquilo';
   }
   if (/\b(feliz cumple|felicitaciones|crack|genio|genia|vamooo+|esaaa+|orgullo|festej|brind|navidad|nochebuena|a[nñ]o nuevo)\b|🎉|🎂|🥳|🍾|🎆|🎄/i.test(t)) {
-    return 'Hablá en español argentino cordobés muy entusiasmado, alegre, festivo y con una sonrisa en la voz.';
+    return 'español argentino cordobés, entusiasmado, alegre y festivo';
   }
   if (/\b(hambre|comida|asado|pizza|empanada|sand[ií]a|tomate|churro|merienda|torta|vitel|locro|criollito|mate|caf[eé]|rico)\b|🍕|🍔|🥩|🍉|🍅|☕|🧉|🤤/i.test(t)) {
-    return 'Hablá en español argentino cordobés tentado, alegre y con ganas de comer algo rico.';
+    return 'español argentino cordobés, tentado, alegre y con ganas de comer';
   }
   if (/\b(zanahoria|cuarteto|cumbia|desenchufo|me hirieron|sin un hola|ofendid)\b|🥕|😒|😤/i.test(t)) {
-    return 'Hablá en español argentino cordobés indignado en chiste, dramático y divertido, como una mascota mimada.';
+    return 'español argentino cordobés, indignado en chiste, teatral y divertido';
   }
   if (/\b(jajaja+|jsjs+|jeje+|xd|broma|chiste)\b|😂|🤣|😏|🤭/i.test(t)) {
-    return 'Hablá en español argentino cordobés divertido, pícaro y riéndote suavemente mientras lo decís.';
+    return 'español argentino cordobés, divertido, pícaro y riéndote suavemente';
   }
-  return 'Hablá en español argentino con un toque cordobés suave, tono natural, cercano, compinche y cálido como un amigo en WhatsApp.';
+  return 'español argentino cordobés, cercano, natural, cálido y expresivo';
 }
 
 function resolveFfmpegPath(): string | null {
