@@ -1365,6 +1365,7 @@ export function renderMainDashboardHtml(params: {
               <span>Emoción / estilo (opcional)</span>
               <input type="text" id="geminiTtsStyle" maxlength="300" placeholder="Automático según el mensaje (ej: alegre, empático, tentado...)" />
             </label>
+            <p id="voice-gemini-status" class="muted small" style="margin:0;"></p>
             <div class="divider" style="margin:2px 0;"></div>
             <label class="field" for="voiceId">
               <span>Voz fallback / clásica (Microsoft Edge · 20 voces)</span>
@@ -3452,6 +3453,21 @@ export function renderMainDashboardHtml(params: {
           document.getElementById('voiceAllowPaidApi').checked = Boolean(cfg.voiceAllowPaidApi);
           document.getElementById('voiceAdminBypassQuota').checked = cfg.voiceAdminBypassQuota !== false;
           updateVoiceLabels();
+          const vgStatus = document.getElementById('voice-gemini-status');
+          if (vgStatus) {
+            try {
+              const mRes = await fetch('/api/ai-metrics?range=today', { headers: { Accept: 'application/json' } });
+              if (mRes.ok) {
+                const md = await mRes.json();
+                const label = (md.accountLabels && md.accountLabels.geminiFree) || 'gratis';
+                const used = md.geminiTtsTodayCalls ?? 0;
+                const cap = md.geminiTtsDailyMaxCalls ?? 15;
+                vgStatus.textContent = md.hasGeminiFree
+                  ? ('✅ Gemini Gratis (' + label + '): listo · ' + used + (cap > 0 ? ('/' + cap) : '') + ' audios hoy (en modo Auto cae a Edge si hay 429).')
+                  : '⚠️ Falta GEMINI_FREE_API_KEY en el .env del VPS.';
+              }
+            } catch {}
+          }
         } catch {
           showToast('Error cargando configuración de voz', 'err');
         }
@@ -3495,8 +3511,9 @@ export function renderMainDashboardHtml(params: {
           statusEl.textContent = '✅ Audio listo (' + Math.round(blob.size / 1024) + ' KB · ' + engineLabel + ').';
           player.play().catch(() => {});
         } catch (err) {
-          statusEl.textContent = '❌ Error generando audio: ' + (err?.message || err);
-          showToast('Error en vista previa de voz', 'err');
+          const msg = String(err?.message || err);
+          statusEl.textContent = '❌ Error generando audio: ' + msg;
+          showToast('Voz: ' + msg.slice(0, 140), 'err');
         } finally {
           btn.disabled = false;
         }

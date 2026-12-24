@@ -4,6 +4,14 @@ Todas las novedades, mejoras y correcciones del bot de WhatsApp para grupos.
 
 ---
 
+## [v2.5.5] - 2026-12-24
+### 🔧 Correcciones
+- **Circuit breaker independiente para Gemini TTS:** Separado `geminiTtsPausedUntil` (cooldown de `25s` por RPM `429`) de `geminiFreePausedUntil` (chat), evitando que un límite de voz frene el respaldo de texto o deje `/api/tts/preview` bloqueado 5 minutos.
+- **Preview manual directo:** `POST /api/tts/preview` envía `ignoreCircuit: true` para probar al instante sin esperar el cooldown previo.
+- **Diagnóstico visible en `Voz y Audios`:** El toast ahora muestra el mensaje exacto del error y se agregó la línea de estado/cuota diaria de Gemini Gratis TTS (`#voice-gemini-status`).
+
+---
+
 ## [v2.5.4] - 2026-12-24
 ### 🔧 Correcciones
 - **Fix de lectura del prompt en Gemini Flash TTS:** Ahora `GeminiProvider.synthesizeSpeech()` envía únicamente el texto literal en `parts[0].text` y separa la emoción/estilo en `parts[0].speechMetadata.style` (soportado por Gemini 3.8+ TTS, verificado vía transcripción con Whisper).

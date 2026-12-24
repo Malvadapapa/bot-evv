@@ -205,6 +205,7 @@ export interface StatusServerConfig {
     voiceFx?: VoiceFxId;
     voiceRate?: number;
     voicePitchHz?: number;
+    ignoreCircuit?: boolean;
   }) => Promise<Buffer | { oggBuffer: Buffer; engineUsed?: 'gemini' | 'edge' }>;
   getUserInteractions?: () => unknown;
   setUserSocialLimit?: (input: {
@@ -788,7 +789,7 @@ export class StatusServer {
         return this.sendJson(res, 400, { error: 'Parámetros de voz inválidos' });
       }
       try {
-        const previewRes = await this.config.previewTts(parsed.data);
+        const previewRes = await this.config.previewTts({ ...parsed.data, ignoreCircuit: true });
         const oggBuffer = Buffer.isBuffer(previewRes) ? previewRes : previewRes.oggBuffer;
         const engineUsed = Buffer.isBuffer(previewRes) ? undefined : previewRes.engineUsed;
         this.setSecurityHeaders(res);

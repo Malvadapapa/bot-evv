@@ -112,6 +112,7 @@ export class AIService {
   private groqRetryDelayMs: number;
   private groqPausedUntil: number = 0;
   private geminiFreePausedUntil: number = 0;
+  private geminiTtsPausedUntil: number = 0;
   private maskError: (raw: string) => string;
   private customProviders: CustomAIProviderRecord[] = [];
   private customChatInstances: Map<string, ExternalLLMProvider> = new Map();
@@ -198,6 +199,10 @@ export class AIService {
 
   public get isGeminiFreeCircuitOpen(): boolean {
     return Date.now() < this.geminiFreePausedUntil;
+  }
+
+  public get isGeminiTtsCircuitOpen(): boolean {
+    return Date.now() < this.geminiTtsPausedUntil;
   }
 
   public getAccountLabels(): { groq: string; geminiFree: string; geminiPaid: string } {
@@ -289,6 +294,16 @@ export class AIService {
       this.geminiFreePausedUntil = Date.now() + pauseMs;
       console.warn(
         `⚡ [AIService] Circuit breaker activado para Gemini Gratis (${this.geminiFreeAccountLabel}) por ${Math.round(pauseMs / 1000)}s tras HTTP 429.`
+      );
+    }
+  }
+
+  private tripGeminiTtsCircuit(err: unknown): void {
+    if (err instanceof ProviderError && err.isRateLimit) {
+      const pauseMs = err.retryAfterMs || 25_000;
+      this.geminiTtsPausedUntil = Date.now() + pauseMs;
+      console.warn(
+        `⚡ [AIService] Circuit breaker activado para Gemini TTS (${this.geminiFreeAccountLabel}) por ${Math.round(pauseMs / 1000)}s tras HTTP 429.`
       );
     }
   }
@@ -2225,6 +2240,7 @@ Máximo 1800 caracteres. Si actualizás un resumen previo, fusioná temas repeti
       styleInstruction?: string;
       groupJid?: string | null;
       timeoutMs?: number;
+      ignoreCircuit?: boolean;
     }
   ): Promise<{ audioBuffer: Buffer; mimeType: string; modelUsed: string }> {
     if (!this.geminiFreeProvider?.isConfigured) {
@@ -2233,9 +2249,10 @@ Máximo 1800 caracteres. Si actualizás un resumen previo, fusioná temas repeti
         { provider: 'gemini_free' }
       );
     }
-    if (this.isGeminiFreeCircuitOpen) {
+    if (!options?.ignoreCircuit && this.isGeminiTtsCircuitOpen) {
+      const secs = Math.max(1, Math.ceil((this.geminiTtsPausedUntil - Date.now()) / 1000));
       throw new ProviderError(
-        `Gemini Gratis (${this.geminiFreeAccountLabel}) pausado temporalmente tras HTTP 429.`,
+        `Gemini TTS (${this.geminiFreeAccountLabel}) pausado ${secs}s por límite por minuto (HTTP 429).`,
         { provider: 'gemini_free', isRateLimit: true }
       );
     }
@@ -2283,7 +2300,7 @@ Máximo 1800 caracteres. Si actualizás un resumen previo, fusioná temas repeti
         modelUsed: model
       };
     } catch (err: any) {
-      this.tripGeminiFreeCircuit(err);
+      this.tripGeminiTtsCircuit(err);
       this.logTelemetry({
         task: 'tts',
         provider: 'gemini_free',

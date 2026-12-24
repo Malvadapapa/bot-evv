@@ -170,7 +170,7 @@ test('Gemini Free Fallback (cristian.poul), Emotional TTS & AQ Key Redaction', a
       geminiFreeProvider: mockGeminiFree as any,
       telemetryRepo,
       geminiFreeAccountLabel: 'cristian.poul',
-      geminiTtsDailyMaxCalls: 2
+      geminiTtsDailyMaxCalls: 3
     });
 
     const first = await aiService.synthesizeEmotionalSpeech('Hola banda!');
@@ -179,7 +179,17 @@ test('Gemini Free Fallback (cristian.poul), Emotional TTS & AQ Key Redaction', a
     assert.strictEqual(aiService.getTodayGeminiFreeCalls(), 0); // TTS tracked separately from chat cap
 
     await assert.rejects(() => aiService.synthesizeEmotionalSpeech('Segundo'));
-    assert.strictEqual(aiService.isGeminiFreeCircuitOpen, true);
+    assert.strictEqual(aiService.isGeminiTtsCircuitOpen, true);
+    assert.strictEqual(aiService.isGeminiFreeCircuitOpen, false, 'TTS 429 must NOT block Gemini Free chat');
+
+    // Without ignoreCircuit, blocked cleanly with remaining seconds
+    await assert.rejects(() => aiService.synthesizeEmotionalSpeech('Tercero'), /pausado \d+s/i);
+    assert.strictEqual(synthCalls, 2);
+
+    // Manual dashboard preview passes ignoreCircuit=true and hits provider fresh
+    const retryOk = await aiService.synthesizeEmotionalSpeech('Prueba manual', { ignoreCircuit: true });
+    assert.strictEqual(retryOk.mimeType, 'audio/wav');
+    assert.strictEqual(synthCalls, 3);
 
     db.close();
   });

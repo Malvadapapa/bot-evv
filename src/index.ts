@@ -853,7 +853,8 @@ const statusServer = new StatusServer({
       geminiTtsStyle: input.geminiTtsStyle,
       voiceFx: input.voiceFx,
       voiceRate: input.voiceRate,
-      voicePitchHz: input.voicePitchHz
+      voicePitchHz: input.voicePitchHz,
+      ignoreCircuit: input.ignoreCircuit
     });
     return { oggBuffer, engineUsed };
   },

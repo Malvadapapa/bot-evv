@@ -12,20 +12,32 @@ export interface ReleaseNote {
 }
 
 export const CURRENT_VERSION: ReleaseNote = {
-  version: '2.5.4',
+  version: '2.5.5',
   date: '24/12/2026',
-  title: 'Fix de voz con emociones: el audio ya no lee el prompt de estilo',
+  title: 'Circuit breaker independiente para voz Gemini TTS y estado en vivo en el panel',
   broadcast: true,
   highlights: [
-    'Ahora la emoción y el acento cordobés se envían separados en speechMetadata.style (nativo de Gemini 3.8 TTS), dejando únicamente el texto literal en el guion del audio'
+    'El botón "Generar y escuchar" del panel ahora reintenta directo en Gemini TTS sin quedar bloqueado por pausas previas de 429',
+    'Nueva línea de estado y cuota diaria de Gemini Gratis TTS directamente dentro de la pestaña "Voz y Audios", con el motivo exacto en el aviso si hay error'
   ],
   fixes: [
-    'Corregido el bug por el cual Gemini Flash TTS leía en voz alta la instrucción de estilo junto con la frase',
-    'Compatibilidad limpia con modelos gemini-2.5-* (reintento automático sin metadata si no la soportan)'
+    'Separado el circuit breaker de Gemini TTS (25s) del de Gemini Gratis chat (5 min) para que un límite por minuto en voz no frene las respuestas de texto'
   ]
 };
 
 export const CHANGELOG_HISTORY: ReleaseNote[] = [
+  {
+    version: '2.5.4',
+    date: '24/12/2026',
+    title: 'Fix de voz con emociones: el audio ya no lee el prompt de estilo',
+    highlights: [
+      'Ahora la emoción y el acento cordobés se envían separados en speechMetadata.style (nativo de Gemini 3.8 TTS), dejando únicamente el texto literal en el guion del audio'
+    ],
+    fixes: [
+      'Corregido el bug por el cual Gemini Flash TTS leía en voz alta la instrucción de estilo junto con la frase',
+      'Compatibilidad limpia con modelos gemini-2.5-* (reintento automático sin metadata si no la soportan)'
+    ]
+  },
   {
     version: '2.5.3',
     date: '24/12/2026',

@@ -346,7 +346,7 @@ export async function convertMp3ToWhatsAppOgg(
 
 export type GeminiSpeechSynthesizer = (
   text: string,
-  opts: { voiceName: string; modelOverride: string; styleInstruction: string }
+  opts: { voiceName: string; modelOverride: string; styleInstruction: string; ignoreCircuit?: boolean }
 ) => Promise<{ audioBuffer: Buffer; mimeType: string; modelUsed: string }>;
 
 export class TtsService {
@@ -392,7 +392,7 @@ export class TtsService {
         | 'voiceRate'
         | 'voicePitchHz'
         | 'voiceMaxChars'
-      >
+      > & { ignoreCircuit?: boolean }
     >
   ): Promise<{
     oggBuffer: Buffer;
@@ -424,7 +424,8 @@ export class TtsService {
         const { audioBuffer, mimeType } = await this.geminiSynthesizer(cleanText, {
           voiceName: geminiVoice,
           modelOverride: geminiModel,
-          styleInstruction
+          styleInstruction,
+          ignoreCircuit: override?.ignoreCircuit
         });
         const lowerMime = (mimeType || '').toLowerCase();
         const inputFmt: 'wav' | 'pcm24k' =
