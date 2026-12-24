@@ -80,6 +80,8 @@ const envSchema = z.object({
   CHUNK_MAX_MESSAGES: z.coerce.number().min(10).max(80).default(35),
   CHUNK_MAX_CHARS: z.coerce.number().min(2000).max(15000).default(5500),
   MEMORY_COOLDOWN_HOURS: z.coerce.number().default(72),
+  MEMORY_DAILY_MAX_CALLS: z.coerce.number().min(0).max(100).default(6),
+  RAG_IDLE_COOLDOWN_MINUTES: z.coerce.number().min(15).max(1440).default(180),
   MEMORY_BATCH_SIZE: z.coerce.number().default(35),
   MEMORY_BATCH_DELAY_MS: z.coerce.number().default(9000),
 

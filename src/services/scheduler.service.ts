@@ -38,6 +38,7 @@ export class SchedulerService {
   private isIdleWorkerRunning: boolean = false;
   private lastIdleSummaryByGroup = new Map<string, number>();
   private lastIdleRagByGroup = new Map<string, number>();
+  private nightlyMemoryFailedDate = new Map<string, string>();
   private reminderTimer: NodeJS.Timeout | null = null;
 
   constructor(
@@ -89,6 +90,9 @@ export class SchedulerService {
     if (this.isIdleWorkerRunning) return 'skipped';
     if (this.options.idleProcessingEnabled === false) return 'skipped';
     if (this.aiService.isGroqCircuitOpen) return 'skipped';
+    if (typeof this.aiService.isFreeApiAvailable === 'function' && !this.aiService.isFreeApiAvailable()) {
+      return 'skipped';
+    }
     if (typeof this.summaryService.getLastHumanMessageTimestamp !== 'function') return 'skipped';
 
     this.isIdleWorkerRunning = true;
@@ -101,14 +105,15 @@ export class SchedulerService {
       const botJid = this.adapter.getBotCleanJid();
       const summaryIdleMs = (this.options.summaryIdleMinutes ?? 10) * 60_000;
       const ragIdleMs = (this.options.ragIdleMinutes ?? 15) * 60_000;
-      const summaryCooldownMs = this.options.summaryIdleCooldownMs ?? 5 * 60_000;
-      const ragCooldownMs = this.options.ragIdleCooldownMs ?? 15 * 60_000;
+      const summaryCooldownMs = this.options.summaryIdleCooldownMs ?? 20 * 60_000;
+      const ragCooldownMs = this.options.ragIdleCooldownMs ?? 180 * 60_000;
+      const ragLookbackMs = 48 * 3600 * 1000;
 
       for (const groupJid of targetGroups) {
         const lastHumanTs = this.summaryService.getLastHumanMessageTimestamp(groupJid, botJid);
         if (!lastHumanTs || nowMs - lastHumanTs < summaryIdleMs) continue;
 
-        // Priority 1: Pre-summarize pending messages of today in silence (1 chunk max)
+        // Priority 1: Pre-summarize pending messages of today in silence (1 chunk max, free APIs only)
         const lastSummaryAttempt = this.lastIdleSummaryByGroup.get(groupJid) || 0;
         if (nowMs - lastSummaryAttempt >= summaryCooldownMs) {
           const stats = this.summaryService.getPendingSummaryStats(groupJid, now, botJid);
@@ -122,23 +127,34 @@ export class SchedulerService {
               maxChunks: 1,
               botCleanJid: botJid,
               now,
-              chunkDelayMs: 0
+              chunkDelayMs: 0,
+              allowPaidFallback: false
             });
             return 'summary';
           }
         }
 
-        // Priority 2: Micro-consolidate RAG memory in silence (1 budget chunk max)
-        if (this.memoryConsolidator && nowMs - lastHumanTs >= ragIdleMs) {
+        // Priority 2: Micro-consolidate RAG memory in silence (1 budget chunk max, free APIs only)
+        const canRunRag =
+          typeof this.aiService.canRunBackgroundMemory === 'function'
+            ? this.aiService.canRunBackgroundMemory()
+            : true;
+        if (this.memoryConsolidator && canRunRag && nowMs - lastHumanTs >= ragIdleMs) {
           const lastRagAttempt = this.lastIdleRagByGroup.get(groupJid) || 0;
           if (nowMs - lastRagAttempt >= ragCooldownMs) {
-            const pendingRag = this.memoryConsolidator.getPendingMessageCount(groupJid, botJid);
+            const pendingRag = this.memoryConsolidator.getPendingMessageCount(groupJid, botJid, {
+              maxAgeLookbackMs: ragLookbackMs,
+              now: nowMs
+            });
             if (pendingRag >= 30) {
               this.lastIdleRagByGroup.set(groupJid, nowMs);
               console.log(
                 `🧠 [IdleWorker] Micro-consolidando RAG en silencio para ${groupJid} (${pendingRag} msgs pendientes)...`
               );
-              await this.memoryConsolidator.consolidateSingleIdleBatch(groupJid, botJid);
+              await this.memoryConsolidator.consolidateSingleIdleBatch(groupJid, botJid, {
+                maxAgeLookbackMs: ragLookbackMs,
+                now: nowMs
+              });
               return 'rag';
             }
           }
@@ -288,21 +304,39 @@ export class SchedulerService {
       const isNightlyMemoryWindow = totalMinutes >= 3 * 60 + 30 && totalMinutes <= 5 * 60;
 
       if (this.memoryConsolidator && isNightlyMemoryWindow) {
-        const botJid = this.adapter.getBotCleanJid();
-        for (const targetGroupJid of targetGroups) {
-          const memJobKey = `nightly_memory_consolidation:${targetGroupJid}:${today}`;
-          if (!this.jobExecutionRepo.isJobExecuted(memJobKey)) {
-            try {
-              console.log(`🧠 [Scheduler] Iniciando consolidación nocturna de memoria para ${targetGroupJid} (${today})...`);
-              const stats = await this.memoryConsolidator.consolidateGroup(targetGroupJid, {
-                botCleanJid: botJid
-              });
-              this.jobExecutionRepo.recordJobExecution(memJobKey, targetGroupJid);
-              console.log(
-                `✅ [Scheduler] Memoria consolidada en ${targetGroupJid}: +${stats.inserted} nuevos, ${stats.merged} fusionados, ${stats.rejectedSensitive} filtrados por privacidad.`
-              );
-            } catch (memErr: any) {
-              console.error(`❌ [Scheduler] Error en consolidación nocturna para ${targetGroupJid}:`, memErr?.message || memErr);
+        const canRunNightly =
+          typeof this.aiService.canRunBackgroundMemory === 'function'
+            ? this.aiService.canRunBackgroundMemory()
+            : true;
+        if (canRunNightly) {
+          const botJid = this.adapter.getBotCleanJid();
+          for (const targetGroupJid of targetGroups) {
+            const memJobKey = `nightly_memory_consolidation:${targetGroupJid}:${today}`;
+            if (this.nightlyMemoryFailedDate.get(targetGroupJid) === today) continue;
+            if (!this.jobExecutionRepo.isJobExecuted(memJobKey)) {
+              try {
+                console.log(`🧠 [Scheduler] Iniciando consolidación nocturna de memoria para ${targetGroupJid} (${today})...`);
+                const stats = await this.memoryConsolidator.consolidateGroup(targetGroupJid, {
+                  botCleanJid: botJid,
+                  maxBatches: 4,
+                  maxAgeLookbackMs: 48 * 3600 * 1000,
+                  now: now.getTime()
+                });
+                this.jobExecutionRepo.recordJobExecution(memJobKey, targetGroupJid);
+                console.log(
+                  `✅ [Scheduler] Memoria consolidada en ${targetGroupJid}: +${stats.inserted} nuevos, ${stats.merged} fusionados, ${stats.rejectedSensitive} filtrados por privacidad.`
+                );
+              } catch (memErr: any) {
+                const errMsg = memErr?.message || String(memErr);
+                this.nightlyMemoryFailedDate.set(targetGroupJid, today);
+                if (/429|rate.?limit|budget_cap|tope diario|no hay proveedor/i.test(errMsg)) {
+                  this.jobExecutionRepo.recordJobExecution(memJobKey, targetGroupJid);
+                }
+                console.error(
+                  `❌ [Scheduler] Error en consolidación nocturna para ${targetGroupJid} (pausado por hoy para evitar reintentos):`,
+                  errMsg
+                );
+              }
             }
           }
         }

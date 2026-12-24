@@ -83,6 +83,8 @@ export interface ConsolidateOptions {
   maxBatches?: number;
   sinceOverride?: number;
   botCleanJid?: string;
+  maxAgeLookbackMs?: number;
+  now?: number;
 }
 
 export interface MemoryConsolidatorOptions {
@@ -128,10 +130,18 @@ export class MemoryConsolidatorService {
     }
   }
 
-  public getPendingMessageCount(groupJid: string, botCleanJid?: string): number {
+  public getPendingMessageCount(
+    groupJid: string,
+    botCleanJid?: string,
+    options?: { maxAgeLookbackMs?: number; now?: number }
+  ): number {
     const cursorKey = this.getCursorKey(groupJid);
     const savedCursorStr = this.guardrailsService?.getConfig(cursorKey, '0') || '0';
-    const cursor = parseInt(savedCursorStr, 10) || 0;
+    let cursor = parseInt(savedCursorStr, 10) || 0;
+    if (options?.maxAgeLookbackMs && options.maxAgeLookbackMs > 0) {
+      const minCursor = (options.now ?? Date.now()) - options.maxAgeLookbackMs;
+      if (cursor < minCursor) cursor = minCursor;
+    }
     const rawBatch = this.messageRepo.getMessagesSince(groupJid, cursor, 120);
     let count = 0;
     for (const m of rawBatch) {
@@ -140,14 +150,35 @@ export class MemoryConsolidatorService {
     return count;
   }
 
-  public async consolidateSingleIdleBatch(
+  public advanceCursorToNow(groupJid: string, now: number = Date.now()): number {
+    const cursorKey = this.getCursorKey(groupJid);
+    this.guardrailsService?.setConfig(cursorKey, String(now));
+    return now;
+  }
+
+  public getGroupCursorInfo(
     groupJid: string,
     botCleanJid?: string
+  ): { cursorTimestamp: number; pendingEligible: number; totalMemories: number } {
+    const cursorKey = this.getCursorKey(groupJid);
+    const savedCursorStr = this.guardrailsService?.getConfig(cursorKey, '0') || '0';
+    const cursorTimestamp = parseInt(savedCursorStr, 10) || 0;
+    const pendingEligible = this.getPendingMessageCount(groupJid, botCleanJid);
+    const totalMemories = this.memoryRepo.getByGroup(groupJid).length;
+    return { cursorTimestamp, pendingEligible, totalMemories };
+  }
+
+  public async consolidateSingleIdleBatch(
+    groupJid: string,
+    botCleanJid?: string,
+    options?: { maxAgeLookbackMs?: number; now?: number }
   ): Promise<ConsolidationResult> {
     return this.consolidateGroup(groupJid, {
       maxBatches: 1,
       batchDelayMs: 0,
-      botCleanJid
+      botCleanJid,
+      maxAgeLookbackMs: options?.maxAgeLookbackMs,
+      now: options?.now
     });
   }
 
@@ -242,11 +273,22 @@ export class MemoryConsolidatorService {
   ): Promise<ConsolidationResult> {
     const batchSize = Math.min(Math.max(options.batchSize ?? this.defaultBatchSize, 10), 100);
     const batchDelayMs = options.batchDelayMs ?? this.defaultBatchDelayMs;
-    const maxBatches = options.maxBatches ?? 15;
+    const maxBatches = options.maxBatches ?? 4;
     const cursorKey = this.getCursorKey(groupJid);
 
     const savedCursorStr = this.guardrailsService?.getConfig(cursorKey, '0') || '0';
     let cursor = options.sinceOverride !== undefined ? options.sinceOverride : parseInt(savedCursorStr, 10) || 0;
+
+    if (options.sinceOverride === undefined && options.maxAgeLookbackMs && options.maxAgeLookbackMs > 0) {
+      const minCursor = (options.now ?? Date.now()) - options.maxAgeLookbackMs;
+      if (cursor < minCursor) {
+        console.log(
+          `⏩ [MemoryConsolidator] Cursor atrasado en ${groupJid}; adelantando a las últimas ${Math.round(options.maxAgeLookbackMs / 3600000)}h para evitar backlog histórico.`
+        );
+        cursor = minCursor;
+        this.guardrailsService?.setConfig(cursorKey, String(cursor));
+      }
+    }
 
     const result: ConsolidationResult = {
       batchesProcessed: 0,

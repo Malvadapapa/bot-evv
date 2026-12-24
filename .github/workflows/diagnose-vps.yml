@@ -1,0 +1,89 @@
+name: Diagnose VPS (Logs & Status)
+
+on:
+  workflow_dispatch:
+    inputs:
+      lines:
+        description: 'Cantidad de líneas de log PM2 a mostrar (max 300)'
+        required: false
+        default: '120'
+        type: string
+      advance_rag_cursor:
+        description: 'Adelantar cursor RAG (last_memory_processed_ts) al momento actual'
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  diagnose:
+    runs-on: self-hosted
+    steps:
+      - name: Diagnóstico de estado y logs sanitizados
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Continue"
+          $env:PATH = "C:\Program Files\nodejs;C:\Users\Administrador\AppData\Roaming\npm;$env:PATH"
+
+          $paths = @("C:\bot-evv", "C:\Users\Administrador\bot-evv", "$env:USERPROFILE\bot-evv")
+          $target = $null
+          foreach ($p in $paths) {
+            if (Test-Path "$p\.git") {
+              $target = $p
+              break
+            }
+          }
+          if (-not $target) {
+            Write-Error "No se encontro la carpeta del bot en las rutas habituales."
+            exit 1
+          }
+          Set-Location $target
+
+          # Cargar valores secretos de .env para redactarlos en los logs antes de imprimir
+          $secretValues = @()
+          if (Test-Path ".env") {
+            Get-Content ".env" | ForEach-Object {
+              if ($_ -match '^\s*(AI_API_KEY|GEMINI_API_KEY|DASHBOARD_TOKEN|SIGASTRA_API_KEY)\s*=\s*"?([^"\r\n]+)"?\s*$') {
+                $val = $matches[2].Trim()
+                if ($val.Length -ge 6) { $secretValues += $val }
+              }
+            }
+          }
+
+          function Sanitize-Line([string]$line) {
+            $out = $line
+            foreach ($s in $secretValues) {
+              $out = $out.Replace($s, "[REDACTED]")
+            }
+            $out = [regex]::Replace($out, '\bgsk_[A-Za-z0-9_-]{10,}\b', '[REDACTED_GROQ_KEY]')
+            $out = [regex]::Replace($out, '\bAIza[A-Za-z0-9_-]{10,}\b', '[REDACTED_GEMINI_KEY]')
+            $out = [regex]::Replace($out, '\bsk-[A-Za-z0-9_-]{10,}\b', '[REDACTED_API_KEY]')
+            $out = [regex]::Replace($out, '(?i)(Bearer\s+)[A-Za-z0-9._-]{8,}', '$1[REDACTED_TOKEN]')
+            $out = [regex]::Replace($out, '(?i)([?&](?:token|key|api_key)=)[^&\s"'']+', '$1[REDACTED]')
+            return $out
+          }
+
+          Write-Host "=== PM2 LIST ==="
+          pm2 list
+
+          if ("${{ github.event.inputs.advance_rag_cursor }}" -eq "true") {
+            Write-Host "=== ADELANTANDO CURSOR RAG AL MOMENTO ACTUAL ==="
+            node --input-type=module -e "import { DatabaseSync } from 'node:sqlite'; import 'dotenv/config'; const db = new DatabaseSync(process.env.DB_PATH || 'data/bot.sqlite'); const now = String(Date.now()); const groups = db.prepare('SELECT group_jid FROM authorized_groups').all(); const target = process.env.TARGET_GROUP_JID; const jids = [...new Set([...groups.map(g => g.group_jid), ...(target ? [target] : [])])]; const stmt = db.prepare('INSERT OR REPLACE INTO system_config (key, value, updated_at) VALUES (?, ?, ?)'); for (const j of jids) { stmt.run('last_memory_processed_ts:' + j, now, Date.now()); console.log('Adelantado:', j, '->', now); } db.close();"
+          }
+
+          Write-Host "=== DIAGNOSE_VPS.JS ==="
+          if (Test-Path "scripts\diagnose_vps.js") {
+            node scripts/diagnose_vps.js | ForEach-Object { Sanitize-Line $_ }
+          }
+
+          $maxLines = [Math]::Max(1, [Math]::Min(300, [int]"${{ github.event.inputs.lines }}"))
+          $logDir = Join-Path $env:USERPROFILE ".pm2\logs"
+
+          foreach ($name in @("bot-evv-error.log", "bot-evv-out.log")) {
+            $logPath = Join-Path $logDir $name
+            Write-Host "=== $name (ultimas $maxLines lineas) ==="
+            if (Test-Path $logPath) {
+              Get-Content $logPath -Tail $maxLines | ForEach-Object { Sanitize-Line $_ }
+            } else {
+              Write-Host "(No encontrado en $logPath)"
+            }
+          }

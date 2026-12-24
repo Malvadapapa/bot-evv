@@ -64,6 +64,7 @@ import {
 import { EventHandler } from './bot/event-handler.js';
 import { ReconnectController } from './bot/reconnect-controller.js';
 import { StatusServer, type ConnectionState, type RuntimeBotConfig } from './server/status-server.js';
+import { readSanitizedPm2Logs } from './server/diagnostics.js';
 import { getTodayCordoba } from './utils/date.js';
 
 let currentSocket: WASocket | null = null;
@@ -161,6 +162,7 @@ const aiService = new AIService({
   geminiFallbackEnabled: env.GEMINI_FALLBACK_ENABLED,
   geminiDailyMaxCalls: env.GEMINI_DAILY_MAX_CALLS,
   geminiEmbedDailyMaxCalls: env.GEMINI_EMBED_DAILY_MAX_CALLS,
+  memoryDailyMaxCalls: env.MEMORY_DAILY_MAX_CALLS,
   metaUtilityTasksEnabled: env.META_AI_UTILITY_TASKS,
   metaFallbackChatEnabled: env.META_AI_FALLBACK_CHAT
 });
@@ -228,6 +230,7 @@ function loadRuntimeConfig(): RuntimeBotConfig {
     geminiFallbackEnabled: getBool('cfg_gemini_fallback_enabled', env.GEMINI_FALLBACK_ENABLED),
     geminiDailyMaxCalls: getNum('cfg_gemini_daily_max_calls', env.GEMINI_DAILY_MAX_CALLS),
     geminiEmbedDailyMaxCalls: getNum('cfg_gemini_embed_daily_max_calls', env.GEMINI_EMBED_DAILY_MAX_CALLS),
+    memoryDailyMaxCalls: getNum('cfg_memory_daily_max_calls', env.MEMORY_DAILY_MAX_CALLS),
     metaUtilityTasksEnabled: getBool('cfg_meta_utility_tasks', env.META_AI_UTILITY_TASKS),
     metaFallbackChatEnabled: getBool('cfg_meta_fallback_chat', env.META_AI_FALLBACK_CHAT),
     morningNewsEnabled: getBool('cfg_morning_news_enabled', env.MORNING_NEWS_ENABLED),
@@ -293,6 +296,7 @@ aiService.updateRuntimeConfig({
   geminiFallbackEnabled: runtimeConfig.geminiFallbackEnabled,
   geminiDailyMaxCalls: runtimeConfig.geminiDailyMaxCalls,
   geminiEmbedDailyMaxCalls: runtimeConfig.geminiEmbedDailyMaxCalls,
+  memoryDailyMaxCalls: runtimeConfig.memoryDailyMaxCalls,
   metaUtilityTasksEnabled: runtimeConfig.metaUtilityTasksEnabled,
   metaFallbackChatEnabled: runtimeConfig.metaFallbackChatEnabled
 });
@@ -404,7 +408,8 @@ const scheduler = new SchedulerService(
     morningNewsEnabled: runtimeConfig.morningNewsEnabled,
     inactivityEnabled: runtimeConfig.inactivityEnabled,
     idleProcessingEnabled: runtimeConfig.idleProcessingEnabled,
-    summaryIdleMinutes: runtimeConfig.summaryIdleMinutes
+    summaryIdleMinutes: runtimeConfig.summaryIdleMinutes,
+    ragIdleCooldownMs: env.RAG_IDLE_COOLDOWN_MINUTES * 60_000
   }
 );
 
@@ -579,6 +584,7 @@ const statusServer = new StatusServer({
     guardrailsService.setConfig('cfg_gemini_fallback_enabled', String(runtimeConfig.geminiFallbackEnabled));
     guardrailsService.setConfig('cfg_gemini_daily_max_calls', String(runtimeConfig.geminiDailyMaxCalls));
     guardrailsService.setConfig('cfg_gemini_embed_daily_max_calls', String(runtimeConfig.geminiEmbedDailyMaxCalls));
+    guardrailsService.setConfig('cfg_memory_daily_max_calls', String(runtimeConfig.memoryDailyMaxCalls ?? env.MEMORY_DAILY_MAX_CALLS));
     guardrailsService.setConfig('cfg_meta_utility_tasks', String(runtimeConfig.metaUtilityTasksEnabled));
     guardrailsService.setConfig('cfg_meta_fallback_chat', String(runtimeConfig.metaFallbackChatEnabled));
     guardrailsService.setConfig('cfg_morning_news_enabled', String(runtimeConfig.morningNewsEnabled));
@@ -631,6 +637,7 @@ const statusServer = new StatusServer({
       geminiFallbackEnabled: runtimeConfig.geminiFallbackEnabled,
       geminiDailyMaxCalls: runtimeConfig.geminiDailyMaxCalls,
       geminiEmbedDailyMaxCalls: runtimeConfig.geminiEmbedDailyMaxCalls,
+      memoryDailyMaxCalls: runtimeConfig.memoryDailyMaxCalls,
       metaUtilityTasksEnabled: runtimeConfig.metaUtilityTasksEnabled,
       metaFallbackChatEnabled: runtimeConfig.metaFallbackChatEnabled
     });
@@ -824,6 +831,88 @@ const statusServer = new StatusServer({
     const targetGroup = env.TARGET_GROUP_JID || guardrailsService.getAllAuthorizedGroups()[0]?.groupJid || '';
     if (!targetGroup) return { updated: 0, total: 0, remainingMissing: 0 };
     return memoryConsolidator.syncEmbeddings(targetGroup, target, 150);
+  },
+  getDiagnostics: () => {
+    const now = Date.now();
+    const recState = reconnectController.getState();
+    const botJid = schedulerAdapter.getBotCleanJid();
+    const targetGroups = scheduler.getTargetGroups();
+    const authorizedMap = new Map(
+      guardrailsService.getAllAuthorizedGroups().map((g) => [g.groupJid, g])
+    );
+    const todayCalls = aiService.getTodayProviderCalls();
+    const timestampCordoba = new Intl.DateTimeFormat('es-AR', {
+      timeZone: env.TIMEZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false
+    }).format(new Date(now));
+
+    return {
+      version: CURRENT_VERSION.version,
+      system: {
+        platform: process.platform,
+        nodeVersion: process.version,
+        uptimeMs: Math.max(0, now - botStartedAt),
+        timestampCordoba
+      },
+      connection: {
+        state: connectionState,
+        connectedAt,
+        lastMessageAt,
+        lastDisconnectCode,
+        reconnectAttempt: recState.attempt,
+        nextRetryAt: recState.nextRetryAt,
+        botNumber: activeBotNumber,
+        authorizedGroupsCount: guardrailsService.getAllAuthorizedGroups().length
+      },
+      ai: {
+        groqCircuitOpen: aiService.isGroqCircuitOpen,
+        groqPausedUntil: aiService.groqPausedUntilMs || null,
+        todayCalls: {
+          ...todayCalls,
+          memoryExtractToday: aiService.getTodayTaskCalls('memory_extract')
+        },
+        memoryDailyMaxCalls: runtimeConfig.memoryDailyMaxCalls ?? env.MEMORY_DAILY_MAX_CALLS,
+        models: aiService.getRuntimeModels(),
+        activeProviders: aiService.getActiveProviderLabels()
+      },
+      groups: targetGroups.map((jid) => {
+        const meta = authorizedMap.get(jid);
+        return {
+          groupJid: jid,
+          groupName: meta?.groupName || (jid === env.TARGET_GROUP_JID ? 'TARGET_GROUP_JID' : jid),
+          isPaused: guardrailsService.isGroupPaused(jid),
+          rag: memoryConsolidator.getGroupCursorInfo(jid, botJid),
+          summary: summaryService.getPendingSummaryStats(jid, new Date(now), botJid)
+        };
+      }),
+      recentJobs: jobExecutionRepo.getRecentExecutions(20),
+      recentAiIssues: aiTelemetryRepo.getRecentEvents(25, true)
+    };
+  },
+  getLogs: ({ type, lines }) => {
+    const extraSecrets = [
+      env.AI_API_KEY,
+      env.GEMINI_API_KEY,
+      env.DASHBOARD_TOKEN,
+      env.SIGASTRA_API_KEY,
+      ...customProviderRepo.listAll().map((p) => p.apiKey)
+    ].filter(Boolean);
+    return readSanitizedPm2Logs({ type, lines, extraSecrets });
+  },
+  advanceMemoryCursor: (groupJid) => {
+    const now = Date.now();
+    const groups = groupJid ? [groupJid] : scheduler.getTargetGroups();
+    const updatedGroups = groups.map((jid) => ({
+      groupJid: jid,
+      cursorTimestamp: memoryConsolidator.advanceCursorToNow(jid, now)
+    }));
+    return { ok: true, updatedGroups };
   }
 });
 

@@ -54,6 +54,7 @@ export interface RuntimeBotConfig {
   geminiFallbackEnabled: boolean;
   geminiDailyMaxCalls: number;
   geminiEmbedDailyMaxCalls: number;
+  memoryDailyMaxCalls?: number;
   metaUtilityTasksEnabled: boolean;
   metaFallbackChatEnabled: boolean;
   morningNewsEnabled: boolean;
@@ -200,6 +201,11 @@ export interface StatusServerConfig {
   deleteUserSocialLimit?: (userJid: string) => boolean;
   resetUserSocialBattery?: (userJid: string) => number;
   setDefaultSocialLimit?: (limit: number) => number;
+  getDiagnostics?: () => unknown;
+  getLogs?: (opts: { type: 'out' | 'error' | 'both'; lines: number }) => unknown;
+  advanceMemoryCursor?: (
+    groupJid?: string
+  ) => { ok: boolean; updatedGroups: Array<{ groupJid: string; cursorTimestamp: number }> };
 }
 
 const configPatchSchema = z
@@ -214,6 +220,7 @@ const configPatchSchema = z
     geminiFallbackEnabled: z.boolean().optional(),
     geminiDailyMaxCalls: z.number().int().min(0).max(5000).optional(),
     geminiEmbedDailyMaxCalls: z.number().int().min(0).max(5000).optional(),
+    memoryDailyMaxCalls: z.number().int().min(0).max(100).optional(),
     metaUtilityTasksEnabled: z.boolean().optional(),
     metaFallbackChatEnabled: z.boolean().optional(),
     morningNewsEnabled: z.boolean().optional(),
@@ -982,6 +989,34 @@ export class StatusServer {
       const syncRes = await this.config.syncEmbeddings(target);
       const stats = this.config.getEmbeddingStats ? this.config.getEmbeddingStats() : undefined;
       return this.sendJson(res, 200, { ok: true, target, ...syncRes, stats });
+    }
+
+    if (method === 'POST' && pathname === '/api/memories/advance-cursor') {
+      if (!this.config.advanceMemoryCursor) return this.sendJson(res, 404, { error: 'Not configured' });
+      let body: any = {};
+      try {
+        body = await this.readJsonBody(req);
+      } catch {
+        return this.sendJson(res, 400, { error: 'JSON inválido' });
+      }
+      const groupJid = typeof body?.groupJid === 'string' && body.groupJid.trim() ? body.groupJid.trim() : undefined;
+      return this.sendJson(res, 200, this.config.advanceMemoryCursor(groupJid));
+    }
+
+    // --- API: Remote Diagnostics & Sanitized PM2 Logs ---
+    if (method === 'GET' && pathname === '/api/diagnostics') {
+      if (!this.config.getDiagnostics) return this.sendJson(res, 404, { error: 'Not configured' });
+      return this.sendJson(res, 200, this.config.getDiagnostics());
+    }
+
+    if (method === 'GET' && pathname === '/api/logs') {
+      if (!this.config.getLogs) return this.sendJson(res, 404, { error: 'Not configured' });
+      const rawType = (url.searchParams.get('type') || 'both').toLowerCase();
+      const type: 'out' | 'error' | 'both' =
+        rawType === 'out' || rawType === 'error' ? rawType : 'both';
+      const parsedLines = parseInt(url.searchParams.get('lines') || '120', 10);
+      const lines = Number.isFinite(parsedLines) ? Math.max(1, Math.min(500, parsedLines)) : 120;
+      return this.sendJson(res, 200, this.config.getLogs({ type, lines }));
     }
 
     if (pathname === '/api/memories') {

@@ -130,13 +130,20 @@ export class SummaryService {
    */
   public async processPendingChunks(
     groupJid: string,
-    opts?: { maxChunks?: number; botCleanJid?: string; now?: Date; chunkDelayMs?: number }
+    opts?: {
+      maxChunks?: number;
+      botCleanJid?: string;
+      now?: Date;
+      chunkDelayMs?: number;
+      allowPaidFallback?: boolean;
+    }
   ): Promise<ProcessChunksResult> {
     const now = opts?.now ?? new Date();
     const today = getTodayCordoba(now);
     const maxChunks = opts?.maxChunks ?? this.maxChunksOnDemand;
     const chunkDelayMs = opts?.chunkDelayMs ?? this.chunkDelayMs;
     const effectiveBotJid = opts?.botCleanJid ?? this.botCleanJid;
+    const allowPaidFallback = opts?.allowPaidFallback ?? true;
 
     const checkpoint = this.ensureTodayCheckpoint(groupJid, now);
     const rawMessages = this.messageRepo.getMessagesSince(
@@ -188,7 +195,12 @@ export class SummaryService {
     for (let i = 0; i < toProcess.length; i++) {
       const chunk = toProcess[i];
       try {
-        accumulated = await this.aiService.generateIncrementalSummary(accumulated, chunk.messages);
+        accumulated = await this.aiService.generateIncrementalSummary(
+          accumulated,
+          chunk.messages,
+          0,
+          { allowPaidFallback }
+        );
         chunksProcessed++;
         eligibleProcessed += chunk.messages.length;
 

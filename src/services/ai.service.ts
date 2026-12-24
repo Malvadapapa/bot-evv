@@ -37,6 +37,7 @@ export interface AIServiceConfig {
   geminiFallbackEnabled?: boolean;
   geminiDailyMaxCalls?: number;
   geminiEmbedDailyMaxCalls?: number;
+  memoryDailyMaxCalls?: number;
   metaUtilityTasksEnabled?: boolean;
   metaFallbackChatEnabled?: boolean;
   groqCooldownMs?: number;
@@ -90,6 +91,7 @@ export class AIService {
   private geminiFallbackEnabled: boolean;
   private geminiDailyMaxCalls: number;
   private geminiEmbedDailyMaxCalls: number;
+  private memoryDailyMaxCalls: number;
   private metaUtilityTasksEnabled: boolean;
   private metaFallbackChatEnabled: boolean;
   private groqCooldownMs: number;
@@ -113,6 +115,7 @@ export class AIService {
     this.geminiFallbackEnabled = config.geminiFallbackEnabled ?? true;
     this.geminiDailyMaxCalls = config.geminiDailyMaxCalls ?? 25;
     this.geminiEmbedDailyMaxCalls = config.geminiEmbedDailyMaxCalls ?? 50;
+    this.memoryDailyMaxCalls = config.memoryDailyMaxCalls ?? 6;
     this.metaUtilityTasksEnabled = config.metaUtilityTasksEnabled ?? false;
     this.metaFallbackChatEnabled = config.metaFallbackChatEnabled ?? false;
     this.groqCooldownMs = config.groqCooldownMs ?? 60_000;
@@ -164,6 +167,23 @@ export class AIService {
 
   public get isGroqCircuitOpen(): boolean {
     return Date.now() < this.groqPausedUntil;
+  }
+
+  public get groqPausedUntilMs(): number {
+    return this.groqPausedUntil;
+  }
+
+  public getTodayTaskCalls(task: AITaskType): number {
+    if (!this.telemetryRepo) return 0;
+    return this.telemetryRepo.getTaskCallsSince(task, getStartOfTodayCordobaMs());
+  }
+
+  public canRunBackgroundMemory(): boolean {
+    if (!this.isFreeApiAvailable()) return false;
+    if (this.memoryDailyMaxCalls > 0 && this.getTodayTaskCalls('memory_extract') >= this.memoryDailyMaxCalls) {
+      return false;
+    }
+    return true;
   }
 
   public getEmbeddingProviderMode(): EmbeddingProviderMode {
@@ -477,6 +497,7 @@ export class AIService {
     geminiFallbackEnabled: boolean;
     geminiDailyMaxCalls: number;
     geminiEmbedDailyMaxCalls: number;
+    memoryDailyMaxCalls: number;
     metaUtilityTasksEnabled: boolean;
     metaFallbackChatEnabled: boolean;
   } {
@@ -491,6 +512,7 @@ export class AIService {
       geminiFallbackEnabled: this.geminiFallbackEnabled,
       geminiDailyMaxCalls: this.geminiDailyMaxCalls,
       geminiEmbedDailyMaxCalls: this.geminiEmbedDailyMaxCalls,
+      memoryDailyMaxCalls: this.memoryDailyMaxCalls,
       metaUtilityTasksEnabled: this.metaUtilityTasksEnabled,
       metaFallbackChatEnabled: this.metaFallbackChatEnabled
     };
@@ -507,6 +529,7 @@ export class AIService {
     geminiFallbackEnabled?: boolean;
     geminiDailyMaxCalls?: number;
     geminiEmbedDailyMaxCalls?: number;
+    memoryDailyMaxCalls?: number;
     metaUtilityTasksEnabled?: boolean;
     metaFallbackChatEnabled?: boolean;
   }): void {
@@ -549,6 +572,9 @@ export class AIService {
     }
     if (typeof patch.geminiEmbedDailyMaxCalls === 'number' && patch.geminiEmbedDailyMaxCalls >= 0) {
       this.geminiEmbedDailyMaxCalls = patch.geminiEmbedDailyMaxCalls;
+    }
+    if (typeof patch.memoryDailyMaxCalls === 'number' && patch.memoryDailyMaxCalls >= 0) {
+      this.memoryDailyMaxCalls = patch.memoryDailyMaxCalls;
     }
     if (typeof patch.metaUtilityTasksEnabled === 'boolean') {
       this.metaUtilityTasksEnabled = patch.metaUtilityTasksEnabled;
@@ -1266,15 +1292,40 @@ export class AIService {
   }
 
   /**
-   * Extracción estructurada nocturna/silenciosa de memoria en JSON (Groq primero -> Gemini con tope diario).
+   * Extracción estructurada nocturna/silenciosa de memoria en JSON.
+   * Por defecto NO hace fallback a Gemini pago (allowPaidFallback = false) para resguardar el saldo.
    * Si preferSplitOnTooLarge es true y Groq devuelve 413/TPM, relanza el error para que el llamador
-   * divida el lote a la mitad en Groq antes de recurrir a Gemini pago.
+   * divida el lote a la mitad en Groq antes de abortar.
    */
   public async generateExtractionJson<T>(
     systemPrompt: string,
     userPrompt: string,
-    options?: { temperature?: number; maxTokens?: number; timeoutMs?: number; preferSplitOnTooLarge?: boolean }
+    options?: {
+      temperature?: number;
+      maxTokens?: number;
+      timeoutMs?: number;
+      preferSplitOnTooLarge?: boolean;
+      allowPaidFallback?: boolean;
+    }
   ): Promise<{ data: T; providerUsed: string }> {
+    if (this.memoryDailyMaxCalls > 0) {
+      const usedMemToday = this.getTodayTaskCalls('memory_extract');
+      if (usedMemToday >= this.memoryDailyMaxCalls) {
+        const msg = `Tope diario de extracción de memoria alcanzado (${usedMemToday}/${this.memoryDailyMaxCalls}).`;
+        this.logTelemetry({
+          task: 'memory_extract',
+          provider: 'groq',
+          model: this.externalProvider?.defaultModel || 'groq',
+          status: 'budget_cap',
+          isFallback: false,
+          fallbackFrom: 'memory_extract_daily_cap',
+          errorMessage: msg
+        });
+        console.warn(`🛡️ [AIService] ${msg}`);
+        throw new ProviderError(msg, { provider: 'memory_extract', isRateLimit: true });
+      }
+    }
+
     const errors: string[] = [];
     let fallbackReason: string | null = null;
     const jsonOpts: GenerateReplyOptions = {
@@ -1322,7 +1373,46 @@ export class AIService {
       fallbackReason = 'groq:circuit_open';
     }
 
-    if (this.canUseGemini('memory_extract')) {
+    // Free custom chat providers before skipping paid Gemini
+    for (const rec of this.customProviders.filter(
+      (p) => !p.isPaid && p.capability === 'chat' && p.kind === 'openai_compatible'
+    )) {
+      if (!this.canUseCustomProvider(rec, 'memory_extract')) continue;
+      const inst = this.customChatInstances.get(rec.id)!;
+      const t0 = Date.now();
+      try {
+        const res = await this.invokeProvider(inst, userPrompt, [], jsonOpts);
+        this.logTelemetry({
+          task: 'memory_extract',
+          provider: rec.id,
+          model: rec.model,
+          status: 'ok',
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          promptTokens: res.usage.promptTokens,
+          completionTokens: res.usage.completionTokens,
+          totalTokens: res.usage.totalTokens,
+          latencyMs: Date.now() - t0
+        });
+        return { data: extractJsonObject<T>(res.text), providerUsed: rec.name };
+      } catch (err: any) {
+        const errStatus = classifyErrorStatus(err);
+        fallbackReason = fallbackReason || `${rec.id}:${errStatus}`;
+        this.logTelemetry({
+          task: 'memory_extract',
+          provider: rec.id,
+          model: rec.model,
+          status: errStatus,
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          latencyMs: Date.now() - t0,
+          errorMessage: err?.message || String(err)
+        });
+        errors.push(`${rec.name}: ${err?.message || err}`);
+      }
+    }
+
+    if (options?.allowPaidFallback === true && this.canUseGemini('memory_extract')) {
       const gModel = this.geminiProvider!.defaultModel;
       const t0 = Date.now();
       try {
@@ -1358,7 +1448,7 @@ export class AIService {
     throw new Error(
       errors.length > 0
         ? `No se pudo ejecutar generateExtractionJson (${errors.join(' | ')})`
-        : 'No hay proveedor IA disponible para extracción JSON.'
+        : 'No hay proveedor IA gratuito disponible para extracción JSON.'
     );
   }
 
@@ -1555,9 +1645,11 @@ export class AIService {
   public async generateIncrementalSummary(
     previousSummary: string | null,
     newMessages: StoredMessage[],
-    _depth: number = 0
+    _depth: number = 0,
+    options?: { allowPaidFallback?: boolean }
   ): Promise<string> {
-    if (!this.externalProvider?.isConfigured && !this.geminiProvider?.isConfigured) {
+    const allowPaidFallback = options?.allowPaidFallback !== false;
+    if (!this.externalProvider?.isConfigured && (!allowPaidFallback || !this.geminiProvider?.isConfigured)) {
       throw new Error(
         'El comando /resumen requiere configurar una API Key externa (AI_API_KEY o GEMINI_API_KEY) en .env.'
       );
@@ -1627,14 +1719,14 @@ Máximo 1800 caracteres. Si actualizás un resumen previo, fusioná temas repeti
             `✂️ [AIService] Payload demasiado grande en Groq para resumen (${newMessages.length} msgs). Dividiendo en 2 tramos...`
           );
           const [firstHalf, secondHalf] = splitMessagesInHalf(newMessages);
-          const midSummary = await this.generateIncrementalSummary(cappedPrev, firstHalf, _depth + 1);
-          return this.generateIncrementalSummary(midSummary, secondHalf, _depth + 1);
+          const midSummary = await this.generateIncrementalSummary(cappedPrev, firstHalf, _depth + 1, options);
+          return this.generateIncrementalSummary(midSummary, secondHalf, _depth + 1, options);
         }
         errors.push(`${this.externalProvider!.name}: ${err?.message || err}`);
       }
     }
 
-    if (this.canUseGemini('summary')) {
+    if (allowPaidFallback && this.canUseGemini('summary')) {
       const gModel = this.geminiProvider!.defaultModel;
       const t0 = Date.now();
       try {

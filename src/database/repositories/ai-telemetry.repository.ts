@@ -228,6 +228,17 @@ export class AITelemetryRepository {
     return Number(row?.cnt ?? 0);
   }
 
+  public getTaskCallsSince(task: AITaskType, sinceTimestamp: number): number {
+    const row = this.db.sqlite
+      .prepare(`
+        SELECT COUNT(*) as cnt
+        FROM ai_telemetry_logs
+        WHERE task = ? AND timestamp >= ? AND status != 'budget_cap'
+      `)
+      .get(task, sinceTimestamp) as { cnt: number } | undefined;
+    return Number(row?.cnt ?? 0);
+  }
+
   public getSummary(sinceTimestamp: number = 0): AITelemetrySummary {
     const rows = this.db.sqlite
       .prepare(`

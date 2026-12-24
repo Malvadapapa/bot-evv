@@ -12,21 +12,35 @@ export interface ReleaseNote {
 }
 
 export const CURRENT_VERSION: ReleaseNote = {
-  version: '2.4.0',
-  date: '23/12/2026',
-  title: 'Panel de Usuarios, actividad e límites individuales de batería social',
+  version: '2.4.1',
+  date: '24/12/2026',
+  title: 'Protección de cuotas Groq/Gemini en memoria de fondo y diagnóstico remoto del VPS',
   broadcast: true,
   highlights: [
-    'Nueva pestaña "Usuarios y Límites" en el panel web para ver cómo interactúa cada persona con Mequetrefe (última hora, hoy, 7 días, total, comandos recientes y mensajes en grupo)',
-    'Límites individuales por hora editables desde modal (incluye opción VIP Ilimitado = 0, presets 15/25/40 y nota opcional), con escalado proporcional de los mensajes de cansancio',
-    'Botón "Recargar" por usuario para reiniciar su batería social al instante y editor del límite global por hora'
+    'Blindaje de cuotas de IA: la extracción automática de memoria y los pre-resúmenes en silencio ahora usan únicamente APIs gratuitas y nunca consumen Gemini pago',
+    'Presupuesto diario propio para memoria en segundo plano (máx. 6/día por defecto) y cooldown ampliado en silencio (cada 3 h) para reservar el cupo de Groq para charlas reales y saludos',
+    'Nuevos endpoints protegidos de diagnóstico y logs sanitizados (/api/diagnostics, /api/logs), CLI local npm run vps:inspect y workflow de respaldo en GitHub Actions'
   ],
   fixes: [
-    'Las interacciones del Administrador ahora también se registran en analítica sin aplicarle límite'
+    'Corregida la tormenta de reintentos cada 60 segundos en la consolidación nocturna tras errores 429 y el parseo real de "Please try again in XmYs" de Groq',
+    'El cursor automático de memoria ahora salta backlogs históricos antiguos (>48 h) y cuenta con acción para adelantarlo al momento actual'
   ]
 };
 
 export const CHANGELOG_HISTORY: ReleaseNote[] = [
+  {
+    version: '2.4.0',
+    date: '23/12/2026',
+    title: 'Panel de Usuarios, actividad e límites individuales de batería social',
+    highlights: [
+      'Nueva pestaña "Usuarios y Límites" en el panel web para ver cómo interactúa cada persona con Mequetrefe (última hora, hoy, 7 días, total, comandos recientes y mensajes en grupo)',
+      'Límites individuales por hora editables desde modal (incluye opción VIP Ilimitado = 0, presets 15/25/40 y nota opcional), con escalado proporcional de los mensajes de cansancio',
+      'Botón "Recargar" por usuario para reiniciar su batería social al instante y editor del límite global por hora'
+    ],
+    fixes: [
+      'Las interacciones del Administrador ahora también se registran en analítica sin aplicarle límite'
+    ]
+  },
   {
     version: '2.3.0',
     date: '23/12/2026',

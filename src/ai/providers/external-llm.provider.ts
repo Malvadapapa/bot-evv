@@ -1,5 +1,5 @@
 import type { AIProvider, ChatMessage, GenerateReplyOptions, ProviderReplyWithMeta } from '../types.js';
-import { ProviderError, parseRetryAfterMs } from '../types.js';
+import { ProviderError, parseRetryAfterMs, parseRetryAfterFromErrorBody } from '../types.js';
 import { buildSystemPrompt } from '../../config/character.js';
 import { formatChatHistoryEntry, stripLeadingBotPrefix } from '../../utils/chat-format.js';
 
@@ -159,7 +159,9 @@ export class ExternalLLMProvider implements AIProvider {
             (lowerErr.includes('request too large') ||
               lowerErr.includes('tokens per minute') ||
               lowerErr.includes('context_length_exceeded')));
-        const retryAfterMs = parseRetryAfterMs(response.headers?.get?.('retry-after'));
+        const retryAfterMs =
+          parseRetryAfterMs(response.headers?.get?.('retry-after')) ??
+          parseRetryAfterFromErrorBody(errText);
         throw new ProviderError(`HTTP ${response.status} de ${this.name}: ${errText}`, {
           provider: this.name,
           statusCode: response.status,

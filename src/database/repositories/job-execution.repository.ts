@@ -18,4 +18,22 @@ export class JobExecutionRepository {
     `);
     stmt.run(jobKey, groupJid, executedAt);
   }
+
+  public getRecentExecutions(
+    limit: number = 25
+  ): Array<{ jobKey: string; groupJid: string; executedAt: number }> {
+    const rows = this.db.sqlite
+      .prepare(`
+        SELECT job_key, group_jid, executed_at
+        FROM job_executions
+        ORDER BY executed_at DESC
+        LIMIT ?
+      `)
+      .all(limit) as Array<{ job_key: string; group_jid: string; executed_at: number }>;
+    return rows.map((r) => ({
+      jobKey: String(r.job_key),
+      groupJid: String(r.group_jid),
+      executedAt: Number(r.executed_at)
+    }));
+  }
 }

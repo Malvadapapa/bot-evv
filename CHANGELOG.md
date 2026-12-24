@@ -4,6 +4,18 @@ Todas las novedades, mejoras y correcciones del bot de WhatsApp para grupos.
 
 ---
 
+## [v2.4.1] - 2026-12-24
+### ✨ Novedades y Mejoras
+- **Protección de cuotas en tareas de fondo:** `memory_extract` y el pre-resumen en silencio ahora usan únicamente APIs gratuitas (Groq o proveedores custom gratis) y nunca consumen Gemini pago.
+- **Presupuesto diario para memoria RAG:** Nuevo `MEMORY_DAILY_MAX_CALLS` (default `6`), `RAG_IDLE_COOLDOWN_MINUTES` (default `180`), `maxBatches = 4` en la tarea nocturna y límite de lookback de `48 h` para evitar backlogs históricos.
+- **Diagnóstico remoto del VPS y logs sanitizados:** Nuevos endpoints autenticados `GET /api/diagnostics`, `GET /api/logs` y `POST /api/memories/advance-cursor`, CLI local `npm run vps:inspect` (`scripts/vps-inspect.mjs`) y workflow manual `.github/workflows/diagnose-vps.yml` en el runner self-hosted.
+
+### 🔧 Correcciones
+- `parseRetryAfterFromErrorBody()` lee `"Please try again in XmYs"` en los HTTP `429` de Groq para pausar el circuit breaker correctamente (clamp hasta 30 min).
+- La consolidación nocturna se pausa por el día tras errores de cuota/`429` en lugar de reintentar cada 60 segundos.
+
+---
+
 ## [v2.4.0] - 2026-12-23
 ### ✨ Novedades y Mejoras
 - **Sección `👥 Usuarios y Límites` en el panel web:** Vista completa de actividad por participante (batería social de la última hora con barra visual, interacciones hoy/7d/total, comandos ejecutados/bloqueados, mensajes de grupo, última interacción y tabla de auditoría de comandos recientes).

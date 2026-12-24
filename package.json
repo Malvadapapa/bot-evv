@@ -1,6 +1,6 @@
 {
   "name": "bot-evv",
-  "version": "2.4.0",
+  "version": "2.4.1",
   "description": "Bot de WhatsApp para grupos con integración a Meta AI y proveedores de LLM",
   "main": "dist/index.js",
   "type": "module",
@@ -13,6 +13,7 @@
     "test": "node --import tsx --test --test-concurrency=4 \"tests/**/*.test.ts\"",
     "backfill:memories": "tsx scripts/backfill-memories.ts",
     "seed:memories": "tsx scripts/seed-memories.ts",
+    "vps:inspect": "node scripts/vps-inspect.mjs",
     "start": "node dist/index.js"
   },
   "keywords": [
