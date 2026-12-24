@@ -12,20 +12,32 @@ export interface ReleaseNote {
 }
 
 export const CURRENT_VERSION: ReleaseNote = {
-  version: '2.5.2',
+  version: '2.5.3',
   date: '24/12/2026',
-  title: 'Control de tope diario RAG y adelanto de cursor desde el panel web',
+  title: 'Vista unificada de Gemini Gratis y APIs personalizadas (OpenRouter) en Modelos IA y RAG',
   broadcast: true,
   highlights: [
-    'Nuevo campo "Tope memoria RAG / día" en Modelos IA y RAG para ajustar el presupuesto diario de extracción en caliente sin tocar el .env',
-    'Nuevo botón "Adelantar cursor a hoy" en la pestaña Memoria RAG para saltear backlogs históricos antiguos en 1 clic'
+    'Ahora tanto Gemini Gratis (modelo + topes de chat y voz) como las APIs personalizadas/OpenRouter aparecen directamente dentro de la pestaña "Modelos IA y RAG", además de Observabilidad IA',
+    'Las tarjetas de OpenRouter y otras APIs permiten editar, probar o pausar cada proveedor en caliente desde ambas pestañas'
   ],
   fixes: [
-    'META_AI_UTILITY_TASKS desactivado por defecto en .env.example para evitar errores de conexión cuando meta-ai-bridge está apagado'
+    'Sincronización automática entre los modales de Observabilidad IA y los campos de Modelos IA y RAG'
   ]
 };
 
 export const CHANGELOG_HISTORY: ReleaseNote[] = [
+  {
+    version: '2.5.2',
+    date: '24/12/2026',
+    title: 'Control de tope diario RAG y adelanto de cursor desde el panel web',
+    highlights: [
+      'Nuevo campo "Tope memoria RAG / día" en Modelos IA y RAG para ajustar el presupuesto diario de extracción en caliente sin tocar el .env',
+      'Nuevo botón "Adelantar cursor a hoy" en la pestaña Memoria RAG para saltear backlogs históricos antiguos en 1 clic'
+    ],
+    fixes: [
+      'META_AI_UTILITY_TASKS desactivado por defecto en .env.example para evitar errores de conexión cuando meta-ai-bridge está apagado'
+    ]
+  },
   {
     version: '2.5.1',
     date: '24/12/2026',

@@ -4,6 +4,15 @@ Todas las novedades, mejoras y correcciones del bot de WhatsApp para grupos.
 
 ---
 
+## [v2.5.3] - 2026-12-24
+### ✨ Novedades y Mejoras
+- **Vista unificada en `Modelos IA y RAG`:** Agregado selector de **`Gemini Gratis`**, topes de **`Gemini Gratis / día`** y **`Gemini Voz Emociones / día`**, y la sección **`APIs de Respaldo / Personalizadas (OpenRouter, etc.)`** con tarjetas editables y botón **`+ Agregar API`**.
+
+### 🔧 Ajustes
+- Sincronización en vivo entre los modales de proveedores en **Observabilidad IA** y la lista en **Modelos IA y RAG**.
+
+---
+
 ## [v2.5.2] - 2026-12-24
 ### ✨ Novedades y Mejoras
 - **Tope diario RAG editable en caliente:** Agregado el campo **`Tope memoria RAG / día`** (`memoryDailyMaxCalls`) en **Modelos IA y RAG**.

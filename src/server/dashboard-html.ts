@@ -897,6 +897,10 @@ export function renderMainDashboardHtml(params: {
                   <span>Groq Rápido (router JSON)</span>
                   <select id="aiFastModel" name="aiFastModel"></select>
                 </label>
+                <label class="field" for="geminiFreeModel">
+                  <span>Gemini Gratis (respaldo sin costo)</span>
+                  <select id="geminiFreeModel" name="geminiFreeModel"></select>
+                </label>
                 <label class="field" for="geminiModel">
                   <span>Gemini Fallback Principal (pago)</span>
                   <select id="geminiModel" name="geminiModel"></select>
@@ -956,9 +960,34 @@ export function renderMainDashboardHtml(params: {
                     <input type="number" id="geminiEmbedDailyMaxCalls" min="0" max="5000" />
                   </label>
                 </div>
+                <div class="grid-2">
+                  <label class="field" for="geminiFreeDailyMaxCalls">
+                    <span>Tope Gemini Gratis / día</span>
+                    <input type="number" id="geminiFreeDailyMaxCalls" min="0" max="5000" />
+                  </label>
+                  <label class="field" for="geminiTtsDailyMaxCalls">
+                    <span>Tope Gemini Voz Emociones / día</span>
+                    <input type="number" id="geminiTtsDailyMaxCalls" min="0" max="500" />
+                  </label>
+                </div>
               </div>
             </div>
           </div>
+
+          ${
+            hasCustomProviders
+              ? `<div class="card" style="margin-top:16px;">
+            <div class="card-head">
+              <div>
+                <h3>APIs de Respaldo / Personalizadas (OpenRouter, etc.)</h3>
+                <p class="muted small">Proveedores gratuitos que se usan automáticamente antes de Gemini pago.</p>
+              </div>
+              <button id="btn-models-add-api" class="btn small-btn" type="button">+ Agregar API</button>
+            </div>
+            <div id="models-custom-providers-list" class="muted small">Cargando APIs configuradas...</div>
+          </div>`
+              : ''
+          }
 
           <div class="card" style="margin-top:16px;">
             <h3>Reglas de Interacción y Rutinas</h3>
@@ -2105,6 +2134,53 @@ export function renderMainDashboardHtml(params: {
           el.appendChild(opt);
         }
       }
+      async function loadModelsCustomProviders() {
+        const box = document.getElementById('models-custom-providers-list');
+        if (!box) return;
+        try {
+          const res = await fetch('/api/providers', { headers: { Accept: 'application/json' } });
+          if (!res.ok) return;
+          const data = await res.json();
+          const list = Array.isArray(data.providers) ? data.providers : [];
+          if (list.length === 0) {
+            box.innerHTML = '<div class="info-box">Todavía no hay APIs extra registradas en este servidor. Si cargaste <code>OPENROUTER_API_KEY</code> en el <code>.env</code> del VPS, reiniciá con <code>pm2 restart bot-evv --update-env</code> (o agregala acá con <strong>+ Agregar API</strong>).</div>';
+            return;
+          }
+          box.innerHTML = '<div class="kpi-grid">' + list.map(cp => {
+            const badge = cp.enabled ? '<span class="badge ok">Activa</span>' : '<span class="badge neutral">Pausada</span>';
+            const tier = cp.isPaid ? 'Paga' : 'Gratis';
+            const cap = cp.dailyMaxCalls > 0 ? ('Tope ' + cp.dailyMaxCalls + '/día') : 'Sin tope';
+            return '<div class="kpi-card clickable" role="button" tabindex="0" data-edit-model-cp="' + escText(cp.id) + '" style="border-color:' + escText(cp.color || '#06b6d4') + ';">' +
+              '<div class="kpi-top"><span class="kpi-title"><span class="chart-dot" style="background:' + escText(cp.color || '#06b6d4') + ';"></span>' + escText(cp.name) + '</span>' + badge + '</div>' +
+              '<span class="sub" style="color:#e2e8f0;font-weight:600;">' + escText(cp.model) + '</span>' +
+              '<span class="sub">' + escText(cp.capability + ' · ' + tier + ' · ' + cap + ' · key ' + (cp.apiKeyPreview || '—')) + '</span>' +
+              '<span class="kpi-edit-hint"><span>Prioridad ' + cp.priority + '</span><span>⚙️ Editar</span></span>' +
+            '</div>';
+          }).join('') + '</div>';
+          box.querySelectorAll('[data-edit-model-cp]').forEach(el => {
+            const cp = list.find(x => x.id === el.dataset.editModelCp);
+            if (!cp) return;
+            el.addEventListener('click', () => {
+              if (typeof openCustomProviderModal === 'function') openCustomProviderModal(cp);
+            });
+            el.addEventListener('keydown', (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                if (typeof openCustomProviderModal === 'function') openCustomProviderModal(cp);
+              }
+            });
+          });
+        } catch {
+          box.textContent = 'Error cargando APIs personalizadas.';
+        }
+      }
+      const btnModelsAddApi = document.getElementById('btn-models-add-api');
+      if (btnModelsAddApi) {
+        btnModelsAddApi.addEventListener('click', () => {
+          if (typeof openCustomProviderModal === 'function') openCustomProviderModal(null);
+        });
+      }
+
       async function loadConfigAndModels(refresh = false) {
         const meta = document.getElementById('models-meta');
         const warnBox = document.getElementById('models-warnings');
@@ -2118,11 +2194,18 @@ export function renderMainDashboardHtml(params: {
           const mod = await modRes.json();
           populateSelect('aiModel', mod.groqModels, cfg.aiModel);
           populateSelect('aiFastModel', mod.groqModels, cfg.aiFastModel);
+          populateSelect('geminiFreeModel', mod.geminiModels, cfg.geminiFreeModel || 'gemini-3.1-flash-lite');
           populateSelect('geminiModel', mod.geminiModels, cfg.geminiModel);
           populateSelect('geminiFastModel', mod.geminiModels, cfg.geminiFastModel);
           populateSelect('geminiEmbeddingModel', mod.geminiEmbeddingModels, cfg.geminiEmbeddingModel);
           document.getElementById('embeddingProvider').value = cfg.embeddingProvider || 'local';
           document.getElementById('groqDailyMaxCalls').value = cfg.groqDailyMaxCalls ?? 0;
+          if (document.getElementById('geminiFreeDailyMaxCalls')) {
+            document.getElementById('geminiFreeDailyMaxCalls').value = cfg.geminiFreeDailyMaxCalls ?? 100;
+          }
+          if (document.getElementById('geminiTtsDailyMaxCalls')) {
+            document.getElementById('geminiTtsDailyMaxCalls').value = cfg.geminiTtsDailyMaxCalls ?? 15;
+          }
           document.getElementById('geminiFallbackEnabled').checked = Boolean(cfg.geminiFallbackEnabled);
           document.getElementById('geminiDailyMaxCalls').value = cfg.geminiDailyMaxCalls ?? 25;
           document.getElementById('geminiEmbedDailyMaxCalls').value = cfg.geminiEmbedDailyMaxCalls ?? 50;
@@ -2150,14 +2233,24 @@ export function renderMainDashboardHtml(params: {
           meta.textContent = 'Error cargando modelos o configuración.';
         }
         refreshEmbeddingStats();
+        loadModelsCustomProviders();
       }
       document.getElementById('btn-refresh-models').addEventListener('click', () => loadConfigAndModels(true));
       document.getElementById('config-form').addEventListener('submit', async (e) => {
         e.preventDefault();
+        const gfModelEl = document.getElementById('geminiFreeModel');
         const payload = {
           aiModel: document.getElementById('aiModel').value,
           aiFastModel: document.getElementById('aiFastModel').value,
           groqDailyMaxCalls: Number(document.getElementById('groqDailyMaxCalls').value),
+          geminiFreeModel: gfModelEl ? gfModelEl.value : undefined,
+          geminiFreeFastModel: gfModelEl ? gfModelEl.value : undefined,
+          geminiFreeDailyMaxCalls: document.getElementById('geminiFreeDailyMaxCalls')
+            ? Number(document.getElementById('geminiFreeDailyMaxCalls').value)
+            : undefined,
+          geminiTtsDailyMaxCalls: document.getElementById('geminiTtsDailyMaxCalls')
+            ? Number(document.getElementById('geminiTtsDailyMaxCalls').value)
+            : undefined,
           geminiModel: document.getElementById('geminiModel').value,
           geminiFastModel: document.getElementById('geminiFastModel').value,
           geminiEmbeddingModel: document.getElementById('geminiEmbeddingModel').value,
@@ -2372,6 +2465,9 @@ export function renderMainDashboardHtml(params: {
               // Sync Modelos IA y RAG inputs if present
               const syncMap = {
                 groqDailyMaxCalls: 'groqDailyMaxCalls',
+                geminiFreeModel: 'geminiFreeModel',
+                geminiFreeDailyMaxCalls: 'geminiFreeDailyMaxCalls',
+                geminiTtsDailyMaxCalls: 'geminiTtsDailyMaxCalls',
                 geminiDailyMaxCalls: 'geminiDailyMaxCalls',
                 geminiEmbedDailyMaxCalls: 'geminiEmbedDailyMaxCalls',
                 embeddingProvider: 'embeddingProvider',
@@ -2603,6 +2699,7 @@ export function renderMainDashboardHtml(params: {
               closeModal('modal-custom-provider');
               showToast(idVal ? 'API actualizada en caliente' : 'Nueva API agregada al panel', 'ok');
               loadAiMetrics();
+              if (typeof loadModelsCustomProviders === 'function') loadModelsCustomProviders();
               pollStatus();
             } else {
               showToast('Error: ' + (data.error || 'datos inválidos'), 'err');
@@ -2653,6 +2750,7 @@ export function renderMainDashboardHtml(params: {
               closeModal('modal-custom-provider');
               showToast('API eliminada', 'ok');
               loadAiMetrics();
+              if (typeof loadModelsCustomProviders === 'function') loadModelsCustomProviders();
               pollStatus();
             } else {
               showToast('No se pudo eliminar la API', 'err');
