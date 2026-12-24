@@ -4,6 +4,17 @@ Todas las novedades, mejoras y correcciones del bot de WhatsApp para grupos.
 
 ---
 
+## [v2.5.0] - 2026-12-24
+### ✨ Novedades y Mejoras
+- **Respaldo Gemini Gratuito dedicado (`GEMINI_FREE_API_KEY`):** Nueva cadena de prioridad `Groq → Gemini Gratis → Custom Gratis → Gemini Pago → Meta AI` en chat, router JSON, `memory_extract`, `/resumen` y utilidades.
+- **Voz con emociones reales (`Gemini Flash TTS`):** Nuevo motor `auto` / `gemini` / `edge` en `TtsService` usando `gemini-3.8-flash-lite-tts` con dirección automática de emoción en español argentino/cordobés (`inferArgentineEmotionDirective`), conversión `wav`/`pcm24k` → `OGG/Opus` y fallback automático a Microsoft Edge Neural.
+- **Identificación clara por cuenta en logs y panel:** Etiquetas `AI_ACCOUNT_LABEL`, `GEMINI_FREE_ACCOUNT_LABEL` y `GEMINI_ACCOUNT_LABEL` visibles en logs, banner, Observabilidad IA (nueva tarjeta **`Gemini Gratis · Respaldo & Voz`** + serie teal en el Run Chart + modal de límites) y selectores nuevos en **`🎙️ Voz y Audios`**.
+
+### 🔧 Seguridad
+- Redacción automática de claves `AQ.*` de Google en `sanitizeSensitiveText()` y `.github/workflows/diagnose-vps.yml`.
+
+---
+
 ## [v2.4.1] - 2026-12-24
 ### ✨ Novedades y Mejoras
 - **Protección de cuotas en tareas de fondo:** `memory_extract` y el pre-resumen en silencio ahora usan únicamente APIs gratuitas (Groq o proveedores custom gratis) y nunca consumen Gemini pago.

@@ -1029,14 +1029,21 @@ export function renderMainDashboardHtml(params: {
             <span id="kpi-groq-calls" class="kpi-big">—</span>
             <div class="kpi-bar"><div id="kpi-bar-groq" class="kpi-bar-fill" style="width:0%"></div></div>
             <span id="kpi-groq-tokens" class="sub">—</span>
-            <span class="kpi-edit-hint"><span>Primario gratis</span><span>⚙️ Editar límite</span></span>
+            <span class="kpi-edit-hint"><span id="kpi-groq-account">Primario gratis</span><span>⚙️ Editar límite</span></span>
           </div>
-          <div id="kpi-card-gem" class="kpi-card kpi-green clickable" role="button" tabindex="0" data-edit-builtin="gemini" aria-label="Editar límites de Gemini Chat">
-            <div class="kpi-top"><span class="kpi-title">Gemini Chat · Fallback</span><span id="kpi-badge-gem" class="badge ok">Sano</span></div>
+          <div id="kpi-card-gem-free" class="kpi-card kpi-green clickable" role="button" tabindex="0" data-edit-builtin="gemini_free" aria-label="Editar límites de Gemini Gratis y Voz">
+            <div class="kpi-top"><span class="kpi-title">Gemini Gratis · Respaldo & Voz</span><span id="kpi-badge-gem-free" class="badge ok">Sano</span></div>
+            <span id="kpi-gem-free-calls" class="kpi-big">—</span>
+            <div class="kpi-bar"><div id="kpi-bar-gem-free" class="kpi-bar-fill" style="width:0%"></div></div>
+            <span id="kpi-gem-free-sub" class="sub">—</span>
+            <span class="kpi-edit-hint"><span id="kpi-gem-free-account">Cuenta gratis · $0</span><span>⚙️ Editar límite</span></span>
+          </div>
+          <div id="kpi-card-gem" class="kpi-card kpi-green clickable" role="button" tabindex="0" data-edit-builtin="gemini" aria-label="Editar límites de Gemini Chat Pago">
+            <div class="kpi-top"><span class="kpi-title">Gemini Pago · Fallback</span><span id="kpi-badge-gem" class="badge ok">Sano</span></div>
             <span id="kpi-gem-calls" class="kpi-big">—</span>
             <div class="kpi-bar"><div id="kpi-bar-gem" class="kpi-bar-fill" style="width:0%"></div></div>
             <span id="kpi-gem-cost" class="sub">—</span>
-            <span class="kpi-edit-hint"><span>API paga (resguardar)</span><span>⚙️ Editar límite</span></span>
+            <span class="kpi-edit-hint"><span id="kpi-gem-account">API paga (resguardar)</span><span>⚙️ Editar límite</span></span>
           </div>
           <div id="kpi-card-emb" class="kpi-card kpi-green clickable" role="button" tabindex="0" data-edit-builtin="embeddings" aria-label="Editar límites de Embeddings">
             <div class="kpi-top"><span class="kpi-title">Gemini Embeddings</span><span id="kpi-badge-emb" class="badge ok">Sano</span></div>
@@ -1303,17 +1310,40 @@ export function renderMainDashboardHtml(params: {
 
       <div class="split-2">
         <div class="card">
-          <h3>1. Locutor / Voz (20 voces en español y V2 Multilingües)</h3>
+          <h3>1. Motor de voz y locutor</h3>
           <div style="display:flex;flex-direction:column;gap:12px;">
+            <label class="field" for="voiceEngine">
+              <span>Motor de síntesis</span>
+              <select id="voiceEngine">
+                <option value="auto">Auto · Gemini Emociones (gratis) → fallback Edge Neural</option>
+                <option value="gemini">Solo Gemini Flash TTS (con emociones)</option>
+                <option value="edge">Solo Microsoft Edge Neural (clásico)</option>
+              </select>
+            </label>
+            <div class="grid-2">
+              <label class="field" for="geminiTtsVoice">
+                <span>Voz con emociones (Gemini TTS)</span>
+                <select id="geminiTtsVoice"></select>
+              </label>
+              <label class="field" for="geminiTtsModel">
+                <span>Modelo Gemini TTS</span>
+                <select id="geminiTtsModel"></select>
+              </label>
+            </div>
+            <label class="field" for="geminiTtsStyle">
+              <span>Emoción / estilo (opcional)</span>
+              <input type="text" id="geminiTtsStyle" maxlength="300" placeholder="Automático según el mensaje (ej: alegre, empático, tentado...)" />
+            </label>
+            <div class="divider" style="margin:2px 0;"></div>
             <label class="field" for="voiceId">
-              <span>Voz seleccionada</span>
+              <span>Voz fallback / clásica (Microsoft Edge · 20 voces)</span>
               <select id="voiceId"></select>
             </label>
             <div class="grid-2">
               <label class="field" for="voicePitchHz">
                 <span>Tono (Pitch): <strong id="voice-pitch-label">0 Hz · Normal</strong></span>
                 <input type="range" id="voicePitchHz" min="-30" max="30" step="1" value="0" />
-                <span class="sub">Dejá en 0 Hz para la máxima naturalidad (mover el tono vuelve la voz más metálica).</span>
+                <span class="sub">Dejá en 0 Hz para máxima naturalidad en Edge.</span>
               </label>
               <label class="field" for="voiceRate">
                 <span>Velocidad: <strong id="voice-rate-label">1.00x</strong></span>
@@ -1513,6 +1543,33 @@ export function renderMainDashboardHtml(params: {
             <span>Tope diario de Groq (0 = sin tope)</span>
             <input type="number" id="mb-groq-cap" min="0" max="50000" />
           </label>
+        </div>
+
+        <div id="builtin-sec-gemini_free" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
+          <div class="grid-2">
+            <label class="field" for="mb-gem-free-cap">
+              <span>Tope respaldo chat/tareas / día</span>
+              <input type="number" id="mb-gem-free-cap" min="0" max="5000" />
+            </label>
+            <label class="field" for="mb-gem-tts-cap">
+              <span>Tope Gemini Voz Emociones / día</span>
+              <input type="number" id="mb-gem-tts-cap" min="0" max="500" />
+            </label>
+          </div>
+          <div class="grid-2">
+            <label class="field" for="mb-gem-free-model">
+              <span>Modelo Gemini Gratis (texto)</span>
+              <select id="mb-gem-free-model"></select>
+            </label>
+            <label class="field" for="mb-gem-tts-model">
+              <span>Modelo Gemini TTS (voz)</span>
+              <select id="mb-gem-tts-model">
+                <option value="gemini-3.8-flash-lite-tts">gemini-3.8-flash-lite-tts</option>
+                <option value="gemini-3.8-flash-tts">gemini-3.8-flash-tts</option>
+                <option value="gemini-2.5-flash-preview-tts">gemini-2.5-flash-preview-tts</option>
+              </select>
+            </label>
+          </div>
         </div>
 
         <div id="builtin-sec-gemini" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
@@ -2209,7 +2266,7 @@ export function renderMainDashboardHtml(params: {
           if (res.ok) cfg = await res.json();
         } catch {}
 
-        const sections = ['groq', 'gemini', 'embeddings', 'meta'];
+        const sections = ['groq', 'gemini_free', 'gemini', 'embeddings', 'meta'];
         sections.forEach(s => {
           const el = document.getElementById('builtin-sec-' + s);
           if (!el) return;
@@ -2223,6 +2280,13 @@ export function renderMainDashboardHtml(params: {
           titleEl.textContent = 'Límites de Groq (Primario Gratis)';
           descEl.textContent = 'Configurá cuántas llamadas diarias puede usar Groq antes de saltar a las APIs de fallback.';
           document.getElementById('mb-groq-cap').value = cfg.groqDailyMaxCalls ?? 0;
+        } else if (kind === 'gemini_free') {
+          titleEl.textContent = 'Límites de Gemini Gratis (Respaldo y Voz con Emociones)';
+          descEl.textContent = 'Cuenta gratuita dedicada sin billing: refuerza chat/tareas y genera audios con emociones.';
+          document.getElementById('mb-gem-free-cap').value = cfg.geminiFreeDailyMaxCalls ?? 100;
+          document.getElementById('mb-gem-tts-cap').value = cfg.geminiTtsDailyMaxCalls ?? 15;
+          copySelectOptions('geminiModel', 'mb-gem-free-model', cfg.geminiFreeModel || 'gemini-3.1-flash-lite');
+          document.getElementById('mb-gem-tts-model').value = cfg.geminiTtsModel || 'gemini-3.8-flash-lite-tts';
         } else if (kind === 'gemini') {
           titleEl.textContent = 'Límites de Gemini Chat (API Paga)';
           descEl.textContent = 'Controlá el tope diario para resguardar tu saldo de Google AI Studio y elegí los modelos.';
@@ -2263,6 +2327,16 @@ export function renderMainDashboardHtml(params: {
           const patch = {};
           if (activeBuiltinKey === 'groq') {
             patch.groqDailyMaxCalls = Number(document.getElementById('mb-groq-cap').value);
+          } else if (activeBuiltinKey === 'gemini_free') {
+            patch.geminiFreeDailyMaxCalls = Number(document.getElementById('mb-gem-free-cap').value);
+            patch.geminiTtsDailyMaxCalls = Number(document.getElementById('mb-gem-tts-cap').value);
+            const gfmFree = document.getElementById('mb-gem-free-model').value;
+            const gtModel = document.getElementById('mb-gem-tts-model').value;
+            if (gfmFree) {
+              patch.geminiFreeModel = gfmFree;
+              patch.geminiFreeFastModel = gfmFree;
+            }
+            if (gtModel) patch.geminiTtsModel = gtModel;
           } else if (activeBuiltinKey === 'gemini') {
             patch.geminiFallbackEnabled = document.getElementById('mb-gem-enabled').checked;
             patch.geminiDailyMaxCalls = Number(document.getElementById('mb-gem-cap').value);
@@ -2631,6 +2705,7 @@ export function renderMainDashboardHtml(params: {
         if (legendEl) {
           const baseLegend = [
             { color: '#3b82f6', label: 'Groq (gratis)' },
+            { color: '#14b8a6', label: 'Gemini Gratis (respaldo/voz)' },
             { color: '#f59e0b', label: 'Gemini (pago)' },
             { color: '#a855f7', label: 'Meta AI Bridge' },
             { color: '#22c55e', label: 'Embeddings Local' }
@@ -2651,6 +2726,7 @@ export function renderMainDashboardHtml(params: {
         const plotH = H - PT - PB;
         const allVals = list.flatMap(b => [
           b.groq || 0,
+          b.gemini_free || 0,
           b.gemini || 0,
           b.meta_ai || 0,
           b.local || 0,
@@ -2683,7 +2759,8 @@ export function renderMainDashboardHtml(params: {
             color: cp.color || '#06b6d4',
             name: cp.name
           })),
-          { get: (b) => b.gemini || 0, color: '#f59e0b', name: 'Gemini' },
+          { get: (b) => b.gemini || 0, color: '#f59e0b', name: 'Gemini Pago' },
+          { get: (b) => b.gemini_free || 0, color: '#14b8a6', name: 'Gemini Gratis' },
           { get: (b) => b.groq || 0, color: '#3b82f6', name: 'Groq' }
         ];
         for (const sd of seriesDefs) {
@@ -2757,9 +2834,11 @@ export function renderMainDashboardHtml(params: {
           const s = d.summary || {};
           const byP = s.byProvider || {};
           const groq = byP.groq || { calls: 0, errorCalls: 0, fallbackCalls: 0, promptTokens: 0, completionTokens: 0, totalTokens: 0, avgLatencyMs: 0 };
+          const gemFree = byP.gemini_free || { calls: 0, errorCalls: 0, fallbackCalls: 0, totalTokens: 0, avgLatencyMs: 0 };
           const gem = byP.gemini || { calls: 0, errorCalls: 0, fallbackCalls: 0, totalTokens: 0, estimatedCostUsd: 0 };
           const meta = byP.meta_ai || { calls: 0, errorCalls: 0, fallbackCalls: 0, avgLatencyMs: 0 };
           const totals = s.totals || {};
+          const acc = d.accountLabels || {};
 
           const lastEl = document.getElementById('last-active-prov');
           if (lastEl) {
@@ -2777,6 +2856,26 @@ export function renderMainDashboardHtml(params: {
           applyKpiState('kpi-card-groq', 'kpi-badge-groq', 'kpi-bar-groq', groqState.state, groqState.pct, groqState.label);
           document.getElementById('kpi-groq-calls').textContent = groqUsed + (groqCap > 0 ? (' / ' + groqCap) : ' hoy');
           document.getElementById('kpi-groq-tokens').textContent = (groqCap > 0 ? '' : 'Sin tope · ') + groq.totalTokens + ' tok · ' + groq.avgLatencyMs + 'ms';
+          const groqAccEl = document.getElementById('kpi-groq-account');
+          if (groqAccEl) groqAccEl.textContent = acc.groq ? ('Cuenta: ' + acc.groq) : 'Primario gratis';
+
+          const gfUsed = d.geminiFreeTodayCalls ?? 0;
+          const gfCap = d.geminiFreeDailyMaxCalls ?? 100;
+          const ttsUsed = d.geminiTtsTodayCalls ?? 0;
+          const ttsCap = d.geminiTtsDailyMaxCalls ?? 15;
+          const gfCard = document.getElementById('kpi-card-gem-free');
+          if (gfCard) {
+            const gfState = !d.hasGeminiFree
+              ? { state: 'muted', label: 'Sin key', pct: 0 }
+              : computeCapState(gfUsed, gfCap, (gemFree.fallbackCalls || 0) > 0, (gemFree.errorCalls || 0) > 0);
+            applyKpiState('kpi-card-gem-free', 'kpi-badge-gem-free', 'kpi-bar-gem-free', gfState.state, gfState.pct, gfState.label);
+            document.getElementById('kpi-gem-free-calls').textContent = d.hasGeminiFree ? (gfUsed + (gfCap > 0 ? (' / ' + gfCap) : ' hoy')) : '—';
+            document.getElementById('kpi-gem-free-sub').textContent = d.hasGeminiFree
+              ? ('Voz hoy: ' + ttsUsed + (ttsCap > 0 ? ('/' + ttsCap) : '') + ' · ' + (gemFree.totalTokens || 0) + ' tok · $0')
+              : 'Agregá GEMINI_FREE_API_KEY en .env';
+            const gfAccEl = document.getElementById('kpi-gem-free-account');
+            if (gfAccEl) gfAccEl.textContent = acc.geminiFree ? ('Cuenta: ' + acc.geminiFree + ' ($0)') : 'Cuenta gratis · $0';
+          }
 
           const gemUsed = d.geminiTodayCalls ?? 0;
           const gemCap = d.geminiDailyMaxCalls ?? 0;
@@ -2785,6 +2884,8 @@ export function renderMainDashboardHtml(params: {
           applyKpiState('kpi-card-gem', 'kpi-badge-gem', 'kpi-bar-gem', gemState.state, gemState.pct, gemState.label);
           document.getElementById('kpi-gem-calls').textContent = gemUsed + ' / ' + gemCap + ' hoy';
           document.getElementById('kpi-gem-cost').textContent = gem.totalTokens + ' tok · ' + fmtUsd(gem.estimatedCostUsd);
+          const gemAccEl = document.getElementById('kpi-gem-account');
+          if (gemAccEl) gemAccEl.textContent = acc.geminiPaid ? ('Cuenta: ' + acc.geminiPaid + ' (paga)') : 'API paga (resguardar)';
 
           const embUsed = d.geminiEmbedTodayCalls ?? 0;
           const embCap = d.geminiEmbedDailyMaxCalls ?? 0;
@@ -3192,6 +3293,25 @@ export function renderMainDashboardHtml(params: {
           ).join('');
           sel.value = cfg.voiceId || 'es-AR-TomasNeural';
 
+          const gemVoiceSel = document.getElementById('geminiTtsVoice');
+          if (gemVoiceSel) {
+            gemVoiceSel.innerHTML = (cat.geminiVoices || []).map(v =>
+              '<option value="' + escText(v.id) + '">' + escText(v.name) + '</option>'
+            ).join('');
+            gemVoiceSel.value = cfg.geminiTtsVoice || 'Puck';
+          }
+          const gemModelSel = document.getElementById('geminiTtsModel');
+          if (gemModelSel) {
+            gemModelSel.innerHTML = (cat.geminiTtsModels || ['gemini-3.8-flash-lite-tts']).map(m =>
+              '<option value="' + escText(m) + '">' + escText(m) + '</option>'
+            ).join('');
+            gemModelSel.value = cfg.geminiTtsModel || 'gemini-3.8-flash-lite-tts';
+          }
+          const engSel = document.getElementById('voiceEngine');
+          if (engSel) engSel.value = cfg.voiceEngine || 'auto';
+          const styleEl = document.getElementById('geminiTtsStyle');
+          if (styleEl) styleEl.value = cfg.geminiTtsStyle || '';
+
           voiceFiltersCatalog = cat.filters || [];
           selectedVoiceFx = cfg.voiceFx || 'natural';
           renderVoiceFxCards();
@@ -3219,14 +3339,18 @@ export function renderMainDashboardHtml(params: {
         const statusEl = document.getElementById('voice-preview-status');
         const player = document.getElementById('voice-preview-player');
         btn.disabled = true;
-        statusEl.textContent = 'Generando nota de voz OGG/Opus con Microsoft Edge Neural...';
+        statusEl.textContent = 'Generando nota de voz OGG/Opus...';
         try {
           const res = await fetch('/api/tts/preview', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Accept: 'audio/ogg' },
             body: JSON.stringify({
               text,
+              voiceEngine: document.getElementById('voiceEngine').value,
               voiceId: document.getElementById('voiceId').value,
+              geminiTtsVoice: document.getElementById('geminiTtsVoice').value,
+              geminiTtsModel: document.getElementById('geminiTtsModel').value,
+              geminiTtsStyle: document.getElementById('geminiTtsStyle').value.trim(),
               voiceFx: selectedVoiceFx,
               voiceRate: Number(document.getElementById('voiceRate').value),
               voicePitchHz: Number(document.getElementById('voicePitchHz').value)
@@ -3236,12 +3360,14 @@ export function renderMainDashboardHtml(params: {
             const errData = await res.json().catch(() => ({}));
             throw new Error(errData.error || ('HTTP ' + res.status));
           }
+          const engineUsed = res.headers.get('X-Voice-Engine-Used') || '';
+          const engineLabel = engineUsed === 'gemini' ? 'Gemini Flash TTS (emociones)' : engineUsed === 'edge' ? 'Microsoft Edge Neural' : 'OGG/Opus';
           const blob = await res.blob();
           if (currentPreviewUrl) URL.revokeObjectURL(currentPreviewUrl);
           currentPreviewUrl = URL.createObjectURL(blob);
           player.src = currentPreviewUrl;
           player.style.display = 'block';
-          statusEl.textContent = '✅ Audio listo (' + Math.round(blob.size / 1024) + ' KB · OGG/Opus para WhatsApp).';
+          statusEl.textContent = '✅ Audio listo (' + Math.round(blob.size / 1024) + ' KB · ' + engineLabel + ').';
           player.play().catch(() => {});
         } catch (err) {
           statusEl.textContent = '❌ Error generando audio: ' + (err?.message || err);
@@ -3257,7 +3383,11 @@ export function renderMainDashboardHtml(params: {
       document.getElementById('btn-save-voice').addEventListener('click', async () => {
         const patch = {
           voiceEnabled: document.getElementById('voiceEnabled').checked,
+          voiceEngine: document.getElementById('voiceEngine').value,
           voiceId: document.getElementById('voiceId').value,
+          geminiTtsVoice: document.getElementById('geminiTtsVoice').value,
+          geminiTtsModel: document.getElementById('geminiTtsModel').value,
+          geminiTtsStyle: document.getElementById('geminiTtsStyle').value.trim(),
           voiceFx: selectedVoiceFx,
           voiceRate: Number(document.getElementById('voiceRate').value),
           voicePitchHz: Number(document.getElementById('voicePitchHz').value),

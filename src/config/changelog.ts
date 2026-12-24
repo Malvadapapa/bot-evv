@@ -12,22 +12,35 @@ export interface ReleaseNote {
 }
 
 export const CURRENT_VERSION: ReleaseNote = {
-  version: '2.4.1',
+  version: '2.5.0',
   date: '24/12/2026',
-  title: 'Protección de cuotas Groq/Gemini en memoria de fondo y diagnóstico remoto del VPS',
+  title: 'Cuenta Gemini gratuita para respaldo y voz con emociones (Gemini Flash TTS)',
   broadcast: true,
   highlights: [
-    'Blindaje de cuotas de IA: la extracción automática de memoria y los pre-resúmenes en silencio ahora usan únicamente APIs gratuitas y nunca consumen Gemini pago',
-    'Presupuesto diario propio para memoria en segundo plano (máx. 6/día por defecto) y cooldown ampliado en silencio (cada 3 h) para reservar el cupo de Groq para charlas reales y saludos',
-    'Nuevos endpoints protegidos de diagnóstico y logs sanitizados (/api/diagnostics, /api/logs), CLI local npm run vps:inspect y workflow de respaldo en GitHub Actions'
+    'Mequetrefe ahora suma voz con emociones reales en español argentino/cordobés vía Gemini Flash TTS (gemini-3.8-flash-lite-tts), con detección automática del ánimo del mensaje y fallback automático a Microsoft Edge Neural',
+    'Nueva cuenta Gemini gratuita dedicada como respaldo sin costo antes de tocar Gemini pago: refuerza chat, router, /resumen, utilidades y extracción de memoria',
+    'Etiquetas claras de cuenta en logs, telemetría y Observabilidad IA (Groq/Gemini Pago vs Gemini Gratis), más nueva tarjeta semáforo, línea teal en el Run Chart y controles de voz en la pestaña "Voz y Audios"'
   ],
   fixes: [
-    'Corregida la tormenta de reintentos cada 60 segundos en la consolidación nocturna tras errores 429 y el parseo real de "Please try again in XmYs" de Groq',
-    'El cursor automático de memoria ahora salta backlogs históricos antiguos (>48 h) y cuenta con acción para adelantarlo al momento actual'
+    'Redacción automática de claves de Google AQ.* en logs de diagnóstico y workflow de GitHub Actions'
   ]
 };
 
 export const CHANGELOG_HISTORY: ReleaseNote[] = [
+  {
+    version: '2.4.1',
+    date: '24/12/2026',
+    title: 'Protección de cuotas Groq/Gemini en memoria de fondo y diagnóstico remoto del VPS',
+    highlights: [
+      'Blindaje de cuotas de IA: la extracción automática de memoria y los pre-resúmenes en silencio ahora usan únicamente APIs gratuitas y nunca consumen Gemini pago',
+      'Presupuesto diario propio para memoria en segundo plano (máx. 6/día por defecto) y cooldown ampliado en silencio (cada 3 h) para reservar el cupo de Groq para charlas reales y saludos',
+      'Nuevos endpoints protegidos de diagnóstico y logs sanitizados (/api/diagnostics, /api/logs), CLI local npm run vps:inspect y workflow de respaldo en GitHub Actions'
+    ],
+    fixes: [
+      'Corregida la tormenta de reintentos cada 60 segundos en la consolidación nocturna tras errores 429 y el parseo real de "Please try again in XmYs" de Groq',
+      'El cursor automático de memoria ahora salta backlogs históricos antiguos (>48 h) y cuenta con acción para adelantarlo al momento actual'
+    ]
+  },
   {
     version: '2.4.0',
     date: '23/12/2026',

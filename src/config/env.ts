@@ -24,12 +24,24 @@ const envSchema = z.object({
   // Primary AI Provider (Groq / Together / OpenRouter)
   AI_PROVIDER: z.enum(['groq', 'together', 'openrouter']).default('groq'),
   AI_API_KEY: z.string().default(''),
+  AI_ACCOUNT_LABEL: z.string().default('cristian.v62'),
   AI_MODEL: z.string().default('qwen/qwen3.8-27b'),
   AI_FAST_MODEL: z.string().default('qwen/qwen3.8-27b'),
   GROQ_DAILY_MAX_CALLS: z.coerce.number().min(0).max(50000).default(0),
 
-  // Secondary AI Provider & Embeddings (Google Gemini API - cheapest live default)
+  // Free Gemini Account (Fallback for chat/background tasks + Emotional Flash TTS)
+  GEMINI_FREE_API_KEY: z.string().default(''),
+  GEMINI_FREE_ACCOUNT_LABEL: z.string().default('cristian.poul'),
+  GEMINI_FREE_MODEL: z.string().default('gemini-3.1-flash-lite'),
+  GEMINI_FREE_FAST_MODEL: z.string().default('gemini-3.1-flash-lite'),
+  GEMINI_FREE_DAILY_MAX_CALLS: z.coerce.number().min(0).max(5000).default(100),
+  GEMINI_TTS_MODEL: z.string().default('gemini-3.8-flash-lite-tts'),
+  GEMINI_TTS_VOICE: z.string().default('Puck'),
+  GEMINI_TTS_DAILY_MAX_CALLS: z.coerce.number().min(0).max(500).default(15),
+
+  // Secondary AI Provider & Embeddings (Google Gemini PAID API - cheapest live default)
   GEMINI_API_KEY: z.string().default(''),
+  GEMINI_ACCOUNT_LABEL: z.string().default('cristian.v62'),
   GEMINI_MODEL: z.string().default('gemini-3.1-flash-lite'),
   GEMINI_FAST_MODEL: z.string().default('gemini-3.1-flash-lite'),
   GEMINI_EMBEDDING_MODEL: z.string().default('gemini-embedding-001'),

@@ -4,6 +4,13 @@ import ffmpegPathModule from 'ffmpeg-static';
 import { synthesizeEdgeAudio } from './edge-tts.client.js';
 
 export type VoiceFxId = 'natural' | 'robot' | 'chipmunk' | 'giant' | 'radio' | 'alien';
+export type VoiceEngine = 'auto' | 'gemini' | 'edge';
+
+export const GEMINI_TTS_MODELS = [
+  'gemini-3.8-flash-lite-tts',
+  'gemini-3.8-flash-tts',
+  'gemini-2.5-flash-preview-tts'
+] as const;
 
 export interface VoiceCatalogEntry {
   id: string;
@@ -20,7 +27,11 @@ export interface VoiceFxEntry {
 
 export interface VoiceConfig {
   voiceEnabled: boolean;
+  voiceEngine: VoiceEngine;
   voiceId: string;
+  geminiTtsVoice: string;
+  geminiTtsModel: string;
+  geminiTtsStyle: string;
   voiceFx: VoiceFxId;
   voiceRate: number;
   voicePitchHz: number;
@@ -32,6 +43,17 @@ export interface VoiceConfig {
   voiceAllowPaidApi: boolean;
   voiceAdminBypassQuota: boolean;
 }
+
+export const GEMINI_TTS_VOICES: VoiceCatalogEntry[] = [
+  { id: 'Puck', name: 'Puck · Alegre y expresivo (Recomendada Mequetrefe)', locale: 'es-AR', gender: 'male' },
+  { id: 'Fenrir', name: 'Fenrir · Entusiasmado y enérgico (Hombre)', locale: 'es-AR', gender: 'male' },
+  { id: 'Charon', name: 'Charon · Tranquilo e informativo (Hombre)', locale: 'es-AR', gender: 'male' },
+  { id: 'Orus', name: 'Orus · Firme y cálido (Hombre)', locale: 'es-AR', gender: 'male' },
+  { id: 'Aoede', name: 'Aoede · Natural y conversacional (Mujer)', locale: 'es-AR', gender: 'female' },
+  { id: 'Kore', name: 'Kore · Clara y amigable (Mujer)', locale: 'es-AR', gender: 'female' },
+  { id: 'Leda', name: 'Leda · Juvenil y simpática (Mujer)', locale: 'es-AR', gender: 'female' },
+  { id: 'Zephyr', name: 'Zephyr · Brillante y alegre (Mujer)', locale: 'es-AR', gender: 'female' }
+];
 
 /**
  * 20 Microsoft Edge Neural voices: 4 V2 Multilingual (ultra natural in Spanish),
@@ -74,7 +96,11 @@ export const VOICE_FX_CATALOG: VoiceFxEntry[] = [
 
 export const DEFAULT_VOICE_CONFIG: VoiceConfig = {
   voiceEnabled: true,
+  voiceEngine: 'auto',
   voiceId: 'es-AR-TomasNeural',
+  geminiTtsVoice: 'Puck',
+  geminiTtsModel: 'gemini-3.8-flash-lite-tts',
+  geminiTtsStyle: '',
   voiceFx: 'natural',
   voiceRate: 1.0,
   voicePitchHz: 0,
@@ -86,6 +112,32 @@ export const DEFAULT_VOICE_CONFIG: VoiceConfig = {
   voiceAllowPaidApi: false,
   voiceAdminBypassQuota: true
 };
+
+/**
+ * Infers a natural Argentine/Cordobés emotional acting directive for Gemini Flash TTS.
+ */
+export function inferArgentineEmotionDirective(rawText: string, customStyle?: string): string {
+  if (customStyle && customStyle.trim()) {
+    return customStyle.trim();
+  }
+  const t = (rawText || '').toLowerCase();
+  if (/\b(garr[oó]n|lo siento|fuerza|ac[aá] estamos|ya va a mejorar|abrazo|triste|mal d[ií]a|pech[aá] fuerte)\b|😢|🥲|🫂|❤/i.test(t)) {
+    return 'Hablá en español argentino cordobés con tono empático, tranquilo, cálido y sincero, sin chistes ni exageraciones.';
+  }
+  if (/\b(feliz cumple|felicitaciones|crack|genio|genia|vamooo+|esaaa+|orgullo|festej|brind|navidad|nochebuena|a[nñ]o nuevo)\b|🎉|🎂|🥳|🍾|🎆|🎄/i.test(t)) {
+    return 'Hablá en español argentino cordobés muy entusiasmado, alegre, festivo y con una sonrisa en la voz.';
+  }
+  if (/\b(hambre|comida|asado|pizza|empanada|sand[ií]a|tomate|churro|merienda|torta|vitel|locro|criollito|mate|caf[eé]|rico)\b|🍕|🍔|🥩|🍉|🍅|☕|🧉|🤤/i.test(t)) {
+    return 'Hablá en español argentino cordobés tentado, alegre y con ganas de comer algo rico.';
+  }
+  if (/\b(zanahoria|cuarteto|cumbia|desenchufo|me hirieron|sin un hola|ofendid)\b|🥕|😒|😤/i.test(t)) {
+    return 'Hablá en español argentino cordobés indignado en chiste, dramático y divertido, como una mascota mimada.';
+  }
+  if (/\b(jajaja+|jsjs+|jeje+|xd|broma|chiste)\b|😂|🤣|😏|🤭/i.test(t)) {
+    return 'Hablá en español argentino cordobés divertido, pícaro y riéndote suavemente mientras lo decís.';
+  }
+  return 'Hablá en español argentino con un toque cordobés suave, tono natural, cercano, compinche y cálido como un amigo en WhatsApp.';
+}
 
 function resolveFfmpegPath(): string | null {
   const candidate =
@@ -203,10 +255,11 @@ export async function convertWebmOpusToOgg(webmBuffer: Buffer): Promise<Buffer> 
 }
 
 /**
- * Converts an MP3 buffer into a WhatsApp-compliant mono OGG/Opus voice note (PTT) using ffmpeg-static.
+ * Converts MP3, WAV, or raw 24kHz signed-16-bit mono PCM audio into a WhatsApp-compliant mono OGG/Opus PTT note.
  */
-export async function convertMp3ToWhatsAppOgg(
-  mp3Buffer: Buffer,
+export async function convertAudioToWhatsAppOgg(
+  audioBuffer: Buffer,
+  inputFormat: 'mp3' | 'wav' | 'pcm24k' = 'mp3',
   fx: VoiceFxId = 'natural'
 ): Promise<Buffer> {
   const ffmpegPath = resolveFfmpegPath();
@@ -215,7 +268,13 @@ export async function convertMp3ToWhatsAppOgg(
   }
 
   const filterChain = getFilterChainForFx(fx);
-  const args = ['-hide_banner', '-loglevel', 'error', '-f', 'mp3', '-i', 'pipe:0', '-vn'];
+  const args = ['-hide_banner', '-loglevel', 'error'];
+  if (inputFormat === 'pcm24k') {
+    args.push('-f', 's16le', '-ar', '24000', '-ac', '1', '-i', 'pipe:0');
+  } else {
+    args.push('-f', inputFormat, '-i', 'pipe:0');
+  }
+  args.push('-vn');
   if (filterChain) {
     args.push('-af', filterChain);
   }
@@ -271,18 +330,39 @@ export async function convertMp3ToWhatsAppOgg(
     proc.stdin.on('error', () => {
       // Ignore EPIPE if ffmpeg exits early
     });
-    proc.stdin.end(mp3Buffer);
+    proc.stdin.end(audioBuffer);
   });
 }
 
+/**
+ * Converts an MP3 buffer into a WhatsApp-compliant mono OGG/Opus voice note (PTT) using ffmpeg-static.
+ */
+export async function convertMp3ToWhatsAppOgg(
+  mp3Buffer: Buffer,
+  fx: VoiceFxId = 'natural'
+): Promise<Buffer> {
+  return convertAudioToWhatsAppOgg(mp3Buffer, 'mp3', fx);
+}
+
+export type GeminiSpeechSynthesizer = (
+  text: string,
+  opts: { voiceName: string; modelOverride: string; styleInstruction: string }
+) => Promise<{ audioBuffer: Buffer; mimeType: string; modelUsed: string }>;
+
 export class TtsService {
   private config: VoiceConfig;
+  private geminiSynthesizer?: GeminiSpeechSynthesizer;
 
-  constructor(initial?: Partial<VoiceConfig>) {
+  constructor(initial?: Partial<VoiceConfig>, geminiSynthesizer?: GeminiSpeechSynthesizer) {
     this.config = {
       ...DEFAULT_VOICE_CONFIG,
       ...(initial || {})
     };
+    this.geminiSynthesizer = geminiSynthesizer;
+  }
+
+  public setGeminiSynthesizer(fn: GeminiSpeechSynthesizer): void {
+    this.geminiSynthesizer = fn;
   }
 
   public get isEnabled(): boolean {
@@ -300,9 +380,33 @@ export class TtsService {
 
   public async synthesizeWhatsAppVoiceNote(
     rawText: string,
-    override?: Partial<Pick<VoiceConfig, 'voiceId' | 'voiceFx' | 'voiceRate' | 'voicePitchHz' | 'voiceMaxChars'>>
-  ): Promise<{ oggBuffer: Buffer; cleanText: string; voiceId: string; voiceFx: VoiceFxId }> {
+    override?: Partial<
+      Pick<
+        VoiceConfig,
+        | 'voiceEngine'
+        | 'voiceId'
+        | 'geminiTtsVoice'
+        | 'geminiTtsModel'
+        | 'geminiTtsStyle'
+        | 'voiceFx'
+        | 'voiceRate'
+        | 'voicePitchHz'
+        | 'voiceMaxChars'
+      >
+    >
+  ): Promise<{
+    oggBuffer: Buffer;
+    cleanText: string;
+    voiceId: string;
+    voiceFx: VoiceFxId;
+    engineUsed: 'gemini' | 'edge';
+  }> {
+    const engine: VoiceEngine = override?.voiceEngine || this.config.voiceEngine || 'auto';
     const voiceId = override?.voiceId || this.config.voiceId || DEFAULT_VOICE_CONFIG.voiceId;
+    const geminiVoice = override?.geminiTtsVoice || this.config.geminiTtsVoice || 'Puck';
+    const geminiModel =
+      override?.geminiTtsModel || this.config.geminiTtsModel || 'gemini-3.8-flash-lite-tts';
+    const geminiStyle = override?.geminiTtsStyle ?? this.config.geminiTtsStyle;
     const voiceFx = override?.voiceFx || this.config.voiceFx || 'natural';
     const voiceRate = override?.voiceRate ?? this.config.voiceRate ?? 1.0;
     const voicePitchHz = override?.voicePitchHz ?? this.config.voicePitchHz ?? 0;
@@ -313,6 +417,33 @@ export class TtsService {
       throw new Error('No hay texto legible para convertir en audio.');
     }
 
+    // 1. Try Gemini Flash TTS with emotions when engine is 'auto' or 'gemini'
+    if ((engine === 'auto' || engine === 'gemini') && this.geminiSynthesizer) {
+      const styleInstruction = inferArgentineEmotionDirective(rawText, geminiStyle);
+      try {
+        const { audioBuffer, mimeType } = await this.geminiSynthesizer(cleanText, {
+          voiceName: geminiVoice,
+          modelOverride: geminiModel,
+          styleInstruction
+        });
+        const lowerMime = (mimeType || '').toLowerCase();
+        const inputFmt: 'wav' | 'pcm24k' =
+          lowerMime.includes('l16') || lowerMime.includes('pcm') ? 'pcm24k' : 'wav';
+        const oggBuffer = await convertAudioToWhatsAppOgg(audioBuffer, inputFmt, voiceFx);
+        return { oggBuffer, cleanText, voiceId: geminiVoice, voiceFx, engineUsed: 'gemini' };
+      } catch (err: any) {
+        if (engine === 'gemini') {
+          throw err;
+        }
+        console.warn(
+          `⚠️ [Voice] Gemini Flash TTS no disponible (${err?.message || err}), haciendo fallback a Microsoft Edge Neural.`
+        );
+      }
+    } else if (engine === 'gemini' && !this.geminiSynthesizer) {
+      throw new Error('Gemini Flash TTS no está configurado (falta GEMINI_FREE_API_KEY).');
+    }
+
+    // 2. Microsoft Edge Neural TTS (always-free fallback)
     const rateStr = buildRateString(voiceRate);
     const pitchStr = buildPitchString(voicePitchHz);
 
@@ -326,7 +457,7 @@ export class TtsService {
           outputFormat: 'webm-24khz-16bit-mono-opus'
         });
         const oggBuffer = await convertWebmOpusToOgg(webm);
-        return { oggBuffer, cleanText, voiceId, voiceFx };
+        return { oggBuffer, cleanText, voiceId, voiceFx, engineUsed: 'edge' };
       } catch (err: any) {
         console.warn('⚠️ [Voice] Remux Opus directo falló, usando MP3 96k -> Opus 64k:', err?.message || err);
       }
@@ -341,7 +472,7 @@ export class TtsService {
     });
 
     const oggBuffer = await convertMp3ToWhatsAppOgg(mp3, voiceFx);
-    return { oggBuffer, cleanText, voiceId, voiceFx };
+    return { oggBuffer, cleanText, voiceId, voiceFx, engineUsed: 'edge' };
   }
 
   /**

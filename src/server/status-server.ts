@@ -10,8 +10,11 @@ import type {
 } from '../database/repositories/custom-provider.repository.js';
 import {
   EDGE_SPANISH_VOICES,
+  GEMINI_TTS_VOICES,
+  GEMINI_TTS_MODELS,
   VOICE_FX_CATALOG,
-  type VoiceFxId
+  type VoiceFxId,
+  type VoiceEngine
 } from '../services/tts.service.js';
 import {
   formatDuration,
@@ -47,6 +50,11 @@ export interface RuntimeBotConfig {
   aiModel: string;
   aiFastModel: string;
   groqDailyMaxCalls: number;
+  geminiFreeModel?: string;
+  geminiFreeFastModel?: string;
+  geminiFreeDailyMaxCalls?: number;
+  geminiTtsModel?: string;
+  geminiTtsDailyMaxCalls?: number;
   geminiModel: string;
   geminiFastModel: string;
   geminiEmbeddingModel: string;
@@ -68,7 +76,10 @@ export interface RuntimeBotConfig {
   chunkMaxMessages: number;
   chunkMaxChars: number;
   voiceEnabled: boolean;
+  voiceEngine?: VoiceEngine;
   voiceId: string;
+  geminiTtsVoice?: string;
+  geminiTtsStyle?: string;
   voiceFx: VoiceFxId;
   voiceRate: number;
   voicePitchHz: number;
@@ -186,11 +197,15 @@ export interface StatusServerConfig {
   testCustomProvider?: (id: string) => Promise<ModelProbeResult>;
   previewTts?: (input: {
     text: string;
+    voiceEngine?: VoiceEngine;
     voiceId?: string;
+    geminiTtsVoice?: string;
+    geminiTtsModel?: string;
+    geminiTtsStyle?: string;
     voiceFx?: VoiceFxId;
     voiceRate?: number;
     voicePitchHz?: number;
-  }) => Promise<Buffer>;
+  }) => Promise<Buffer | { oggBuffer: Buffer; engineUsed?: 'gemini' | 'edge' }>;
   getUserInteractions?: () => unknown;
   setUserSocialLimit?: (input: {
     userJid: string;
@@ -213,6 +228,11 @@ const configPatchSchema = z
     aiModel: z.string().min(1).max(120).optional(),
     aiFastModel: z.string().min(1).max(120).optional(),
     groqDailyMaxCalls: z.number().int().min(0).max(50000).optional(),
+    geminiFreeModel: z.string().min(1).max(120).optional(),
+    geminiFreeFastModel: z.string().min(1).max(120).optional(),
+    geminiFreeDailyMaxCalls: z.number().int().min(0).max(5000).optional(),
+    geminiTtsModel: z.string().min(1).max(120).optional(),
+    geminiTtsDailyMaxCalls: z.number().int().min(0).max(500).optional(),
     geminiModel: z.string().min(1).max(120).optional(),
     geminiFastModel: z.string().min(1).max(120).optional(),
     geminiEmbeddingModel: z.string().min(1).max(120).optional(),
@@ -234,7 +254,10 @@ const configPatchSchema = z
     chunkMaxMessages: z.number().int().min(10).max(80).optional(),
     chunkMaxChars: z.number().int().min(2000).max(15000).optional(),
     voiceEnabled: z.boolean().optional(),
+    voiceEngine: z.enum(['auto', 'gemini', 'edge']).optional(),
     voiceId: z.string().min(3).max(80).optional(),
+    geminiTtsVoice: z.string().min(2).max(60).optional(),
+    geminiTtsStyle: z.string().max(400).optional(),
     voiceFx: z.enum(['natural', 'robot', 'chipmunk', 'giant', 'radio', 'alien']).optional(),
     voiceRate: z.number().min(0.8).max(1.35).optional(),
     voicePitchHz: z.number().int().min(-30).max(30).optional(),
@@ -250,7 +273,11 @@ const configPatchSchema = z
 
 const ttsPreviewSchema = z.object({
   text: z.string().trim().min(1).max(500),
+  voiceEngine: z.enum(['auto', 'gemini', 'edge']).optional(),
   voiceId: z.string().min(3).max(80).optional(),
+  geminiTtsVoice: z.string().min(2).max(60).optional(),
+  geminiTtsModel: z.string().min(3).max(120).optional(),
+  geminiTtsStyle: z.string().max(400).optional(),
   voiceFx: z.enum(['natural', 'robot', 'chipmunk', 'giant', 'radio', 'alien']).optional(),
   voiceRate: z.number().min(0.8).max(1.35).optional(),
   voicePitchHz: z.number().int().min(-30).max(30).optional()
@@ -738,10 +765,12 @@ export class StatusServer {
       return this.sendJson(res, 200, this.config.getAiMetrics({ range, onlyIssues }));
     }
 
-    // --- API: Voice & TTS Preview (Microsoft Edge Neural + Vivepop Filters) ---
+    // --- API: Voice & TTS Preview (Gemini Flash TTS + Microsoft Edge Neural + Vivepop Filters) ---
     if (method === 'GET' && pathname === '/api/tts/catalog') {
       return this.sendJson(res, 200, {
         voices: EDGE_SPANISH_VOICES,
+        geminiVoices: GEMINI_TTS_VOICES,
+        geminiTtsModels: GEMINI_TTS_MODELS,
         filters: VOICE_FX_CATALOG
       });
     }
@@ -759,11 +788,16 @@ export class StatusServer {
         return this.sendJson(res, 400, { error: 'Parámetros de voz inválidos' });
       }
       try {
-        const oggBuffer = await this.config.previewTts(parsed.data);
+        const previewRes = await this.config.previewTts(parsed.data);
+        const oggBuffer = Buffer.isBuffer(previewRes) ? previewRes : previewRes.oggBuffer;
+        const engineUsed = Buffer.isBuffer(previewRes) ? undefined : previewRes.engineUsed;
         this.setSecurityHeaders(res);
         res.statusCode = 200;
         res.setHeader('Content-Type', 'audio/ogg');
         res.setHeader('Content-Length', String(oggBuffer.length));
+        if (engineUsed) {
+          res.setHeader('X-Voice-Engine-Used', engineUsed);
+        }
         res.end(oggBuffer);
         return;
       } catch (err: any) {

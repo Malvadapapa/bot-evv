@@ -8,9 +8,10 @@ export type AITaskType =
   | 'summary'
   | 'utility'
   | 'embedding'
+  | 'tts'
   | 'probe';
 
-export type AIProviderId = 'groq' | 'gemini' | 'meta_ai' | 'local' | (string & {});
+export type AIProviderId = 'groq' | 'gemini_free' | 'gemini' | 'meta_ai' | 'local' | (string & {});
 export type AIEventStatus = 'ok' | 'rate_limit' | 'timeout' | 'error' | 'budget_cap';
 
 export interface AITelemetryInput {
@@ -95,6 +96,7 @@ export interface AITelemetryTimeBucket {
   startTs: number;
   label: string;
   groq: number;
+  gemini_free: number;
   gemini: number;
   meta_ai: number;
   local: number;
@@ -430,6 +432,7 @@ export class AITelemetryRepository {
         startTs,
         label: fmtLabel(startTs),
         groq: 0,
+        gemini_free: 0,
         gemini: 0,
         meta_ai: 0,
         local: 0,
@@ -445,6 +448,7 @@ export class AITelemetryRepository {
       const idx = Math.max(0, Math.min(bucketCount - 1, rawIdx));
       const b = buckets[idx];
       if (r.provider === 'groq') b.groq++;
+      else if (r.provider === 'gemini_free') b.gemini_free++;
       else if (r.provider === 'gemini') b.gemini++;
       else if (r.provider === 'meta_ai') b.meta_ai++;
       else if (r.provider === 'local') b.local++;

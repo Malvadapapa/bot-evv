@@ -26,6 +26,7 @@ export type EmbeddingProviderMode = 'local' | 'fts_only' | 'gemini';
 export interface AIServiceConfig {
   metaProvider?: MetaAIProvider;
   externalProvider?: ExternalLLMProvider;
+  geminiFreeProvider?: GeminiProvider;
   geminiProvider?: GeminiProvider;
   localEmbeddingProvider?: LocalEmbeddingProvider;
   telemetryRepo?: AITelemetryRepository;
@@ -33,7 +34,13 @@ export interface AIServiceConfig {
   fastModel?: string;
   geminiFastModel?: string;
   embeddingProvider?: EmbeddingProviderMode;
+  groqAccountLabel?: string;
+  geminiAccountLabel?: string;
+  geminiFreeAccountLabel?: string;
   groqDailyMaxCalls?: number;
+  geminiFreeDailyMaxCalls?: number;
+  geminiTtsModel?: string;
+  geminiTtsDailyMaxCalls?: number;
   geminiFallbackEnabled?: boolean;
   geminiDailyMaxCalls?: number;
   geminiEmbedDailyMaxCalls?: number;
@@ -80,6 +87,7 @@ function isTransientGroqError(err: unknown): boolean {
 export class AIService {
   private metaProvider?: MetaAIProvider;
   private externalProvider?: ExternalLLMProvider;
+  private geminiFreeProvider?: GeminiProvider;
   private geminiProvider?: GeminiProvider;
   private localEmbeddingProvider: LocalEmbeddingProvider;
   private telemetryRepo?: AITelemetryRepository;
@@ -87,7 +95,13 @@ export class AIService {
   private fastModel: string;
   private geminiFastModel: string;
   private embeddingProvider: EmbeddingProviderMode;
+  private groqAccountLabel: string;
+  private geminiAccountLabel: string;
+  private geminiFreeAccountLabel: string;
   private groqDailyMaxCalls: number;
+  private geminiFreeDailyMaxCalls: number;
+  private geminiTtsModel: string;
+  private geminiTtsDailyMaxCalls: number;
   private geminiFallbackEnabled: boolean;
   private geminiDailyMaxCalls: number;
   private geminiEmbedDailyMaxCalls: number;
@@ -97,6 +111,7 @@ export class AIService {
   private groqCooldownMs: number;
   private groqRetryDelayMs: number;
   private groqPausedUntil: number = 0;
+  private geminiFreePausedUntil: number = 0;
   private maskError: (raw: string) => string;
   private customProviders: CustomAIProviderRecord[] = [];
   private customChatInstances: Map<string, ExternalLLMProvider> = new Map();
@@ -104,6 +119,7 @@ export class AIService {
   constructor(config: AIServiceConfig) {
     this.metaProvider = config.metaProvider;
     this.externalProvider = config.externalProvider;
+    this.geminiFreeProvider = config.geminiFreeProvider;
     this.geminiProvider = config.geminiProvider;
     this.localEmbeddingProvider = config.localEmbeddingProvider || new LocalEmbeddingProvider(256);
     this.telemetryRepo = config.telemetryRepo;
@@ -111,7 +127,13 @@ export class AIService {
     this.fastModel = config.fastModel || 'qwen/qwen3.8-27b';
     this.geminiFastModel = config.geminiFastModel || 'gemini-3.1-flash-lite';
     this.embeddingProvider = config.embeddingProvider || 'local';
+    this.groqAccountLabel = config.groqAccountLabel || 'cristian.v62';
+    this.geminiAccountLabel = config.geminiAccountLabel || 'cristian.v62';
+    this.geminiFreeAccountLabel = config.geminiFreeAccountLabel || 'cristian.poul';
     this.groqDailyMaxCalls = config.groqDailyMaxCalls ?? 0;
+    this.geminiFreeDailyMaxCalls = config.geminiFreeDailyMaxCalls ?? 100;
+    this.geminiTtsModel = config.geminiTtsModel || 'gemini-3.8-flash-lite-tts';
+    this.geminiTtsDailyMaxCalls = config.geminiTtsDailyMaxCalls ?? 15;
     this.geminiFallbackEnabled = config.geminiFallbackEnabled ?? true;
     this.geminiDailyMaxCalls = config.geminiDailyMaxCalls ?? 25;
     this.geminiEmbedDailyMaxCalls = config.geminiEmbedDailyMaxCalls ?? 50;
@@ -152,9 +174,14 @@ export class AIService {
   public get hasExternalProvider(): boolean {
     return Boolean(
       this.externalProvider?.isConfigured ||
+        this.geminiFreeProvider?.isConfigured ||
         this.geminiProvider?.isConfigured ||
         this.customChatInstances.size > 0
     );
+  }
+
+  public get hasGeminiFreeProvider(): boolean {
+    return Boolean(this.geminiFreeProvider?.isConfigured);
   }
 
   public get hasGeminiProvider(): boolean {
@@ -167,6 +194,18 @@ export class AIService {
 
   public get isGroqCircuitOpen(): boolean {
     return Date.now() < this.groqPausedUntil;
+  }
+
+  public get isGeminiFreeCircuitOpen(): boolean {
+    return Date.now() < this.geminiFreePausedUntil;
+  }
+
+  public getAccountLabels(): { groq: string; geminiFree: string; geminiPaid: string } {
+    return {
+      groq: this.groqAccountLabel,
+      geminiFree: this.geminiFreeAccountLabel,
+      geminiPaid: this.geminiAccountLabel
+    };
   }
 
   public get groqPausedUntilMs(): number {
@@ -200,6 +239,20 @@ export class AIService {
     return this.telemetryRepo.getProviderCallsSince('groq', getStartOfTodayCordobaMs());
   }
 
+  public getTodayGeminiFreeCalls(): number {
+    if (!this.telemetryRepo) return 0;
+    return this.telemetryRepo.getProviderCallsSince('gemini_free', getStartOfTodayCordobaMs(), {
+      excludeTask: 'tts'
+    });
+  }
+
+  public getTodayGeminiTtsCalls(): number {
+    if (!this.telemetryRepo) return 0;
+    return this.telemetryRepo.getProviderCallsSince('gemini_free', getStartOfTodayCordobaMs(), {
+      task: 'tts'
+    });
+  }
+
   public getTodayGeminiCalls(): number {
     if (!this.telemetryRepo) return 0;
     return this.telemetryRepo.getProviderCallsSince('gemini', getStartOfTodayCordobaMs(), {
@@ -216,14 +269,53 @@ export class AIService {
 
   public getTodayProviderCalls(): {
     groqToday: number;
+    geminiFreeToday: number;
+    geminiTtsToday: number;
     geminiChatToday: number;
     geminiEmbedToday: number;
   } {
     return {
       groqToday: this.getTodayGroqCalls(),
+      geminiFreeToday: this.getTodayGeminiFreeCalls(),
+      geminiTtsToday: this.getTodayGeminiTtsCalls(),
       geminiChatToday: this.getTodayGeminiCalls(),
       geminiEmbedToday: this.getTodayGeminiEmbedCalls()
     };
+  }
+
+  private tripGeminiFreeCircuit(err: unknown): void {
+    if (err instanceof ProviderError && err.isRateLimit) {
+      const pauseMs = err.retryAfterMs || 5 * 60_000;
+      this.geminiFreePausedUntil = Date.now() + pauseMs;
+      console.warn(
+        `⚡ [AIService] Circuit breaker activado para Gemini Gratis (${this.geminiFreeAccountLabel}) por ${Math.round(pauseMs / 1000)}s tras HTTP 429.`
+      );
+    }
+  }
+
+  private canUseGeminiFree(task: AITaskType, groupJid?: string | null): boolean {
+    if (!this.geminiFreeProvider?.isConfigured) return false;
+    if (this.isGeminiFreeCircuitOpen) return false;
+    if (this.geminiFreeDailyMaxCalls > 0) {
+      const usedToday = this.getTodayGeminiFreeCalls();
+      if (usedToday >= this.geminiFreeDailyMaxCalls) {
+        this.logTelemetry({
+          task,
+          provider: 'gemini_free',
+          model: this.geminiFreeProvider.defaultModel,
+          status: 'budget_cap',
+          isFallback: false,
+          fallbackFrom: 'gemini_free_daily_cap_reached',
+          groupJid,
+          errorMessage: `[${this.geminiFreeAccountLabel}] Tope diario de Gemini Gratis alcanzado (${usedToday}/${this.geminiFreeDailyMaxCalls}).`
+        });
+        console.warn(
+          `🛡️ [AIService] Tope diario de Gemini Gratis (${this.geminiFreeAccountLabel}) alcanzado (${usedToday}/${this.geminiFreeDailyMaxCalls}).`
+        );
+        return false;
+      }
+    }
+    return true;
   }
 
   private canUseGroq(task: AITaskType, groupJid?: string | null): boolean {
@@ -291,6 +383,13 @@ export class AIService {
       this.externalProvider?.isConfigured &&
       !this.isGroqCircuitOpen &&
       (this.groqDailyMaxCalls === 0 || this.getTodayGroqCalls() < this.groqDailyMaxCalls)
+    ) {
+      return true;
+    }
+    if (
+      this.geminiFreeProvider?.isConfigured &&
+      !this.isGeminiFreeCircuitOpen &&
+      (this.geminiFreeDailyMaxCalls === 0 || this.getTodayGeminiFreeCalls() < this.geminiFreeDailyMaxCalls)
     ) {
       return true;
     }
@@ -490,6 +589,11 @@ export class AIService {
     aiModel: string;
     aiFastModel: string;
     groqDailyMaxCalls: number;
+    geminiFreeModel: string;
+    geminiFreeFastModel: string;
+    geminiFreeDailyMaxCalls: number;
+    geminiTtsModel: string;
+    geminiTtsDailyMaxCalls: number;
     geminiModel: string;
     geminiFastModel: string;
     geminiEmbeddingModel: string;
@@ -505,6 +609,11 @@ export class AIService {
       aiModel: this.externalProvider?.defaultModel || '',
       aiFastModel: this.fastModel,
       groqDailyMaxCalls: this.groqDailyMaxCalls,
+      geminiFreeModel: this.geminiFreeProvider?.defaultModel || '',
+      geminiFreeFastModel: this.geminiFreeProvider?.defaultFastModel || '',
+      geminiFreeDailyMaxCalls: this.geminiFreeDailyMaxCalls,
+      geminiTtsModel: this.geminiTtsModel,
+      geminiTtsDailyMaxCalls: this.geminiTtsDailyMaxCalls,
       geminiModel: this.geminiProvider?.defaultModel || '',
       geminiFastModel: this.geminiFastModel,
       geminiEmbeddingModel: this.geminiProvider?.defaultEmbeddingModel || '',
@@ -522,6 +631,11 @@ export class AIService {
     aiModel?: string;
     aiFastModel?: string;
     groqDailyMaxCalls?: number;
+    geminiFreeModel?: string;
+    geminiFreeFastModel?: string;
+    geminiFreeDailyMaxCalls?: number;
+    geminiTtsModel?: string;
+    geminiTtsDailyMaxCalls?: number;
     geminiModel?: string;
     geminiFastModel?: string;
     geminiEmbeddingModel?: string;
@@ -547,6 +661,22 @@ export class AIService {
     }
     if (typeof patch.groqDailyMaxCalls === 'number' && patch.groqDailyMaxCalls >= 0) {
       this.groqDailyMaxCalls = patch.groqDailyMaxCalls;
+    }
+    if (this.geminiFreeProvider && (patch.geminiFreeModel || patch.geminiFreeFastModel)) {
+      this.geminiFreeProvider.setModels({
+        model: patch.geminiFreeModel,
+        fastModel: patch.geminiFreeFastModel
+      });
+      this.geminiFreePausedUntil = 0;
+    }
+    if (typeof patch.geminiFreeDailyMaxCalls === 'number' && patch.geminiFreeDailyMaxCalls >= 0) {
+      this.geminiFreeDailyMaxCalls = patch.geminiFreeDailyMaxCalls;
+    }
+    if (patch.geminiTtsModel?.trim()) {
+      this.geminiTtsModel = patch.geminiTtsModel.trim();
+    }
+    if (typeof patch.geminiTtsDailyMaxCalls === 'number' && patch.geminiTtsDailyMaxCalls >= 0) {
+      this.geminiTtsDailyMaxCalls = patch.geminiTtsDailyMaxCalls;
     }
     if (
       this.geminiProvider &&
@@ -670,10 +800,24 @@ export class AIService {
       );
     }
 
+    if (this.geminiFreeProvider?.isConfigured) {
+      const gfModel = this.geminiFreeProvider.defaultModel;
+      tasks.push(
+        runProbe(`Gemini Gratis (${this.geminiFreeAccountLabel} · ${gfModel})`, 'gemini_free', gfModel, async () => {
+          const out = await this.invokeProvider(this.geminiFreeProvider!, 'Respondé solo: OK', [], {
+            maxTokens: 256,
+            temperature: 0,
+            timeoutMs: 12000
+          });
+          return { detail: `reply="${out.text.slice(0, 40)}" (${out.usage.totalTokens} tok · $0)`, usage: out.usage };
+        })
+      );
+    }
+
     if (this.geminiProvider?.isConfigured && this.geminiFallbackEnabled) {
       const gMain = this.geminiProvider.defaultModel;
       tasks.push(
-        runProbe(`Gemini Fallback (${gMain})`, 'gemini', gMain, async () => {
+        runProbe(`Gemini Pago (${this.geminiAccountLabel} · ${gMain})`, 'gemini', gMain, async () => {
           const out = await this.invokeProvider(this.geminiProvider!, 'Respondé solo: OK', [], {
             maxTokens: 256,
             temperature: 0,
@@ -696,15 +840,30 @@ export class AIService {
           : `${this.getTodayGroqCalls()} hoy · sin tope`;
       labels.push(
         this.isGroqCircuitOpen
-          ? `${this.externalProvider.name} (pausado por 429 · ${capLabel})`
-          : `${this.externalProvider.name} [primario gratis · ${capLabel}]`
+          ? `${this.externalProvider.name} [${this.groqAccountLabel} · pausado por 429 · ${capLabel}]`
+          : `${this.externalProvider.name} [${this.groqAccountLabel} · primario gratis · ${capLabel}]`
+      );
+    }
+    if (this.geminiFreeProvider?.isConfigured) {
+      const gfCap =
+        this.geminiFreeDailyMaxCalls > 0
+          ? `${this.getTodayGeminiFreeCalls()}/${this.geminiFreeDailyMaxCalls} hoy`
+          : `${this.getTodayGeminiFreeCalls()} hoy`;
+      const ttsCap =
+        this.geminiTtsDailyMaxCalls > 0
+          ? `voz ${this.getTodayGeminiTtsCalls()}/${this.geminiTtsDailyMaxCalls}`
+          : `voz ${this.getTodayGeminiTtsCalls()}`;
+      labels.push(
+        this.isGeminiFreeCircuitOpen
+          ? `Gemini Gratis (${this.geminiFreeAccountLabel}) [pausado 429 · ${gfCap}]`
+          : `Gemini Gratis (${this.geminiFreeAccountLabel}) [respaldo/voz · ${gfCap} · ${ttsCap}]`
       );
     }
     if (this.geminiProvider?.isConfigured) {
       const status = this.geminiFallbackEnabled
         ? `fallback ${this.getTodayGeminiCalls()}/${this.geminiDailyMaxCalls} hoy`
         : 'desactivado';
-      labels.push(`${this.geminiProvider.name} (${status})`);
+      labels.push(`Gemini Pago (${this.geminiAccountLabel}) (${status})`);
     }
     const embLabel =
       this.embeddingProvider === 'gemini'
@@ -901,6 +1060,50 @@ export class AIService {
     } else if (this.externalProvider?.isConfigured && this.isGroqCircuitOpen) {
       fallbackReason = 'groq:circuit_open';
       console.log('⚡ [AIService] Circuit breaker de Groq abierto. Saltando a Gemini API.');
+    }
+
+    // 1.2. Fallback gratuito 1: Gemini Gratis (ej. cuenta secundaria sin billing)
+    if (this.canUseGeminiFree('chat', groupJid)) {
+      const gfModel = resolvedOptions?.modelOverride || this.geminiFreeProvider!.defaultModel;
+      const t0 = Date.now();
+      try {
+        const res = await this.invokeProvider(this.geminiFreeProvider!, prompt, history, resolvedOptions);
+        this.logTelemetry({
+          task: 'chat',
+          provider: 'gemini_free',
+          model: gfModel,
+          status: 'ok',
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          promptTokens: res.usage.promptTokens,
+          completionTokens: res.usage.completionTokens,
+          totalTokens: res.usage.totalTokens,
+          latencyMs: Date.now() - t0,
+          groupJid
+        });
+        return {
+          text: this.formatReplyOrSilence(res.text, resolvedOptions?.allowSilence),
+          providerUsed: this.geminiFreeProvider!.name,
+          latencyMs: Date.now() - startTime,
+          isPaidProvider: false
+        };
+      } catch (err: any) {
+        const errStatus = classifyErrorStatus(err);
+        fallbackReason = fallbackReason || `gemini_free:${errStatus}`;
+        this.tripGeminiFreeCircuit(err);
+        this.logTelemetry({
+          task: 'chat',
+          provider: 'gemini_free',
+          model: gfModel,
+          status: errStatus,
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          latencyMs: Date.now() - t0,
+          groupJid,
+          errorMessage: `[${this.geminiFreeAccountLabel}] ${err?.message || String(err)}`
+        });
+        errors.push(`${this.geminiFreeProvider!.name}: ${err?.message || err}`);
+      }
     }
 
     // 1.5. Fallbacks custom gratuitos (antes de Gemini pago)
@@ -1202,6 +1405,50 @@ export class AIService {
       fallbackReason = 'groq:circuit_open';
     }
 
+    // Free Gemini account before custom / paid Gemini
+    if (this.canUseGeminiFree('router_json')) {
+      const gfFast = this.geminiFreeProvider!.defaultFastModel || this.geminiFreeProvider!.defaultModel;
+      const t0 = Date.now();
+      try {
+        const res = await this.invokeProvider(this.geminiFreeProvider!, userPrompt, [], {
+          ...jsonOpts,
+          timeoutMs: options?.timeoutMs ?? 10000,
+          modelOverride: gfFast
+        });
+        this.logTelemetry({
+          task: 'router_json',
+          provider: 'gemini_free',
+          model: gfFast,
+          status: 'ok',
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          promptTokens: res.usage.promptTokens,
+          completionTokens: res.usage.completionTokens,
+          totalTokens: res.usage.totalTokens,
+          latencyMs: Date.now() - t0
+        });
+        return {
+          data: extractJsonObject<T>(res.text),
+          providerUsed: `${this.geminiFreeProvider!.name}:${gfFast}`
+        };
+      } catch (err: any) {
+        const errStatus = classifyErrorStatus(err);
+        fallbackReason = fallbackReason || `gemini_free:${errStatus}`;
+        this.tripGeminiFreeCircuit(err);
+        this.logTelemetry({
+          task: 'router_json',
+          provider: 'gemini_free',
+          model: gfFast,
+          status: errStatus,
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          latencyMs: Date.now() - t0,
+          errorMessage: `[${this.geminiFreeAccountLabel}] ${err?.message || String(err)}`
+        });
+        errors.push(`${this.geminiFreeProvider!.name}: ${err?.message || err}`);
+      }
+    }
+
     // Free custom chat providers before paid Gemini
     for (const rec of this.customProviders.filter(
       (p) => !p.isPaid && p.capability === 'chat' && p.kind === 'openai_compatible'
@@ -1371,6 +1618,43 @@ export class AIService {
       }
     } else if (this.externalProvider?.isConfigured && this.isGroqCircuitOpen) {
       fallbackReason = 'groq:circuit_open';
+    }
+
+    // Free Gemini account for background extraction ($0.00)
+    if (this.canUseGeminiFree('memory_extract')) {
+      const gfModel = this.geminiFreeProvider!.defaultModel;
+      const t0 = Date.now();
+      try {
+        const res = await this.invokeProvider(this.geminiFreeProvider!, userPrompt, [], jsonOpts);
+        this.logTelemetry({
+          task: 'memory_extract',
+          provider: 'gemini_free',
+          model: gfModel,
+          status: 'ok',
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          promptTokens: res.usage.promptTokens,
+          completionTokens: res.usage.completionTokens,
+          totalTokens: res.usage.totalTokens,
+          latencyMs: Date.now() - t0
+        });
+        return { data: extractJsonObject<T>(res.text), providerUsed: this.geminiFreeProvider!.name };
+      } catch (err: any) {
+        const errStatus = classifyErrorStatus(err);
+        fallbackReason = fallbackReason || `gemini_free:${errStatus}`;
+        this.tripGeminiFreeCircuit(err);
+        this.logTelemetry({
+          task: 'memory_extract',
+          provider: 'gemini_free',
+          model: gfModel,
+          status: errStatus,
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          latencyMs: Date.now() - t0,
+          errorMessage: `[${this.geminiFreeAccountLabel}] ${err?.message || String(err)}`
+        });
+        errors.push(`${this.geminiFreeProvider!.name}: ${err?.message || err}`);
+      }
     }
 
     // Free custom chat providers before skipping paid Gemini
@@ -1605,6 +1889,43 @@ export class AIService {
       }
     }
 
+    if (this.canUseGeminiFree('utility')) {
+      const gfModel = this.geminiFreeProvider!.defaultModel;
+      const t0 = Date.now();
+      try {
+        const res = await this.invokeProvider(this.geminiFreeProvider!, prompt, [], {
+          maxTokens: options?.maxTokens ?? 250
+        });
+        this.logTelemetry({
+          task: 'utility',
+          provider: 'gemini_free',
+          model: gfModel,
+          status: 'ok',
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          promptTokens: res.usage.promptTokens,
+          completionTokens: res.usage.completionTokens,
+          totalTokens: res.usage.totalTokens,
+          latencyMs: Date.now() - t0
+        });
+        if (res.text && res.text.trim().length > 0) return res.text.trim();
+      } catch (err: any) {
+        const status = classifyErrorStatus(err);
+        fallbackReason = fallbackReason || `gemini_free:${status}`;
+        this.tripGeminiFreeCircuit(err);
+        this.logTelemetry({
+          task: 'utility',
+          provider: 'gemini_free',
+          model: gfModel,
+          status,
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          latencyMs: Date.now() - t0,
+          errorMessage: `[${this.geminiFreeAccountLabel}] ${err?.message || String(err)}`
+        });
+      }
+    }
+
     if (this.canUseGemini('utility')) {
       const gModel = this.geminiProvider!.defaultModel;
       const t0 = Date.now();
@@ -1649,9 +1970,13 @@ export class AIService {
     options?: { allowPaidFallback?: boolean }
   ): Promise<string> {
     const allowPaidFallback = options?.allowPaidFallback !== false;
-    if (!this.externalProvider?.isConfigured && (!allowPaidFallback || !this.geminiProvider?.isConfigured)) {
+    if (
+      !this.externalProvider?.isConfigured &&
+      !this.geminiFreeProvider?.isConfigured &&
+      (!allowPaidFallback || !this.geminiProvider?.isConfigured)
+    ) {
       throw new Error(
-        'El comando /resumen requiere configurar una API Key externa (AI_API_KEY o GEMINI_API_KEY) en .env.'
+        'El comando /resumen requiere configurar una API Key externa (AI_API_KEY, GEMINI_FREE_API_KEY o GEMINI_API_KEY) en .env.'
       );
     }
 
@@ -1726,6 +2051,45 @@ Máximo 1800 caracteres. Si actualizás un resumen previo, fusioná temas repeti
       }
     }
 
+    if (this.canUseGeminiFree('summary')) {
+      const gfModel = this.geminiFreeProvider!.defaultModel;
+      const t0 = Date.now();
+      try {
+        const res = await this.invokeProvider(this.geminiFreeProvider!, prompt, [], {
+          maxTokens: 950,
+          systemPrompt
+        });
+        this.logTelemetry({
+          task: 'summary',
+          provider: 'gemini_free',
+          model: gfModel,
+          status: 'ok',
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          promptTokens: res.usage.promptTokens,
+          completionTokens: res.usage.completionTokens,
+          totalTokens: res.usage.totalTokens,
+          latencyMs: Date.now() - t0
+        });
+        return res.text.trim();
+      } catch (err: any) {
+        const status = classifyErrorStatus(err);
+        fallbackReason = fallbackReason || `gemini_free:${status}`;
+        this.tripGeminiFreeCircuit(err);
+        this.logTelemetry({
+          task: 'summary',
+          provider: 'gemini_free',
+          model: gfModel,
+          status,
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          latencyMs: Date.now() - t0,
+          errorMessage: `[${this.geminiFreeAccountLabel}] ${err?.message || String(err)}`
+        });
+        errors.push(`${this.geminiFreeProvider!.name}: ${err?.message || err}`);
+      }
+    }
+
     if (allowPaidFallback && this.canUseGemini('summary')) {
       const gModel = this.geminiProvider!.defaultModel;
       const t0 = Date.now();
@@ -1763,6 +2127,90 @@ Máximo 1800 caracteres. Si actualizás un resumen previo, fusioná temas repeti
     }
 
     throw new Error(`No se pudo generar el resumen (${errors.join(' | ')})`);
+  }
+
+  /**
+   * Synthesizes expressive emotional speech using the dedicated FREE Gemini account (gemini_free).
+   * Enforces geminiTtsDailyMaxCalls and logs telemetry with account label so errors are easy to trace.
+   */
+  public async synthesizeEmotionalSpeech(
+    text: string,
+    options?: {
+      voiceName?: string;
+      modelOverride?: string;
+      styleInstruction?: string;
+      groupJid?: string | null;
+      timeoutMs?: number;
+    }
+  ): Promise<{ audioBuffer: Buffer; mimeType: string; modelUsed: string }> {
+    if (!this.geminiFreeProvider?.isConfigured) {
+      throw new ProviderError(
+        `Gemini Gratis (${this.geminiFreeAccountLabel}) no configurado para voz con emociones.`,
+        { provider: 'gemini_free' }
+      );
+    }
+    if (this.isGeminiFreeCircuitOpen) {
+      throw new ProviderError(
+        `Gemini Gratis (${this.geminiFreeAccountLabel}) pausado temporalmente tras HTTP 429.`,
+        { provider: 'gemini_free', isRateLimit: true }
+      );
+    }
+    const model = (options?.modelOverride || this.geminiTtsModel || 'gemini-3.8-flash-lite-tts').trim();
+    if (this.geminiTtsDailyMaxCalls > 0) {
+      const usedTts = this.getTodayGeminiTtsCalls();
+      if (usedTts >= this.geminiTtsDailyMaxCalls) {
+        const msg = `[${this.geminiFreeAccountLabel}] Tope diario de Gemini TTS alcanzado (${usedTts}/${this.geminiTtsDailyMaxCalls}).`;
+        this.logTelemetry({
+          task: 'tts',
+          provider: 'gemini_free',
+          model,
+          status: 'budget_cap',
+          isFallback: false,
+          fallbackFrom: 'gemini_tts_daily_cap_reached',
+          groupJid: options?.groupJid,
+          errorMessage: msg
+        });
+        throw new ProviderError(msg, { provider: 'gemini_free', isRateLimit: true });
+      }
+    }
+
+    const t0 = Date.now();
+    try {
+      const res = await this.geminiFreeProvider.synthesizeSpeech(text, {
+        voiceName: options?.voiceName,
+        modelOverride: model,
+        styleInstruction: options?.styleInstruction,
+        timeoutMs: options?.timeoutMs ?? 25_000
+      });
+      this.logTelemetry({
+        task: 'tts',
+        provider: 'gemini_free',
+        model,
+        status: 'ok',
+        promptTokens: res.usage.promptTokens,
+        completionTokens: res.usage.completionTokens,
+        totalTokens: res.usage.totalTokens,
+        latencyMs: Date.now() - t0,
+        groupJid: options?.groupJid
+      });
+      return {
+        audioBuffer: res.audioBuffer,
+        mimeType: res.mimeType,
+        modelUsed: model
+      };
+    } catch (err: any) {
+      this.tripGeminiFreeCircuit(err);
+      this.logTelemetry({
+        task: 'tts',
+        provider: 'gemini_free',
+        model,
+        status: classifyErrorStatus(err),
+        latencyMs: Date.now() - t0,
+        groupJid: options?.groupJid,
+        errorMessage: `[${this.geminiFreeAccountLabel}] ${err?.message || String(err)}`
+      });
+      throw err;
+    }
   }
 
   public async generateBirthdayGreeting(

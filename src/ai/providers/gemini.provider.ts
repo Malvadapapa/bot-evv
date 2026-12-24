@@ -1,20 +1,23 @@
-import type { AIProvider, ChatMessage, GenerateReplyOptions, ProviderReplyWithMeta } from '../types.js';
-import { ProviderError, parseRetryAfterMs } from '../types.js';
+import type { AIProvider, ChatMessage, GenerateReplyOptions, ProviderReplyWithMeta, TokenUsage } from '../types.js';
+import { ProviderError, parseRetryAfterMs, parseRetryAfterFromErrorBody } from '../types.js';
 import { buildSystemPrompt } from '../../config/character.js';
 import { formatChatHistoryEntry, stripLeadingBotPrefix } from '../../utils/chat-format.js';
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 
 export class GeminiProvider implements AIProvider {
-  public readonly name = 'Gemini API';
+  public readonly name: string;
 
   constructor(
     private apiKey: string,
     private model: string = 'gemini-3.1-flash-lite',
     private fastModel: string = 'gemini-3.1-flash-lite',
     private embeddingModel: string = 'gemini-embedding-001',
-    private defaultHistoryWindow: number = 20
-  ) {}
+    private defaultHistoryWindow: number = 20,
+    displayName?: string
+  ) {
+    this.name = displayName && displayName.trim() ? displayName.trim() : 'Gemini API';
+  }
 
   public get isConfigured(): boolean {
     return Boolean(this.apiKey && this.apiKey.trim().length > 0);
@@ -122,8 +125,10 @@ export class GeminiProvider implements AIProvider {
 
       if (!response.ok) {
         const errText = await response.text().catch(() => '');
-        const retryAfterMs = parseRetryAfterMs(response.headers?.get?.('retry-after'));
-        throw new ProviderError(`HTTP ${response.status} de Gemini API: ${errText}`, {
+        const retryAfterMs =
+          parseRetryAfterMs(response.headers?.get?.('retry-after')) ??
+          parseRetryAfterFromErrorBody(errText);
+        throw new ProviderError(`HTTP ${response.status} de ${this.name}: ${errText}`, {
           provider: this.name,
           statusCode: response.status,
           isRateLimit: response.status === 429,
@@ -269,8 +274,10 @@ export class GeminiProvider implements AIProvider {
 
     if (!response.ok) {
       const errText = await response.text().catch(() => '');
-      const retryAfterMs = parseRetryAfterMs(response.headers?.get?.('retry-after'));
-      throw new ProviderError(`HTTP ${response.status} en Gemini STT: ${errText}`, {
+      const retryAfterMs =
+        parseRetryAfterMs(response.headers?.get?.('retry-after')) ??
+        parseRetryAfterFromErrorBody(errText);
+      throw new ProviderError(`HTTP ${response.status} en ${this.name} STT: ${errText}`, {
         provider: this.name,
         statusCode: response.status,
         isRateLimit: response.status === 429,
@@ -297,5 +304,106 @@ export class GeminiProvider implements AIProvider {
       text,
       usage: { promptTokens, completionTokens, totalTokens }
     };
+  }
+
+  /**
+   * Generates expressive emotional speech audio via Gemini Flash TTS (e.g. gemini-3.8-flash-lite-tts).
+   */
+  public async synthesizeSpeech(
+    text: string,
+    options?: {
+      voiceName?: string;
+      modelOverride?: string;
+      styleInstruction?: string;
+      timeoutMs?: number;
+    }
+  ): Promise<{ audioBuffer: Buffer; mimeType: string; usage: TokenUsage }> {
+    if (!this.isConfigured) {
+      throw new ProviderError(`${this.name}: API key no configurada para síntesis de voz`, {
+        provider: this.name
+      });
+    }
+    const cleaned = (text || '').trim();
+    if (!cleaned) {
+      throw new ProviderError('Texto vacío para síntesis de voz', { provider: this.name });
+    }
+
+    const modelToUse = (options?.modelOverride || 'gemini-3.8-flash-lite-tts').trim();
+    const voiceName = (options?.voiceName || 'Puck').trim();
+    const timeoutMs = options?.timeoutMs ?? 25_000;
+    const endpoint = `${GEMINI_API_BASE}/${encodeURIComponent(modelToUse)}:generateContent?key=${encodeURIComponent(this.apiKey)}`;
+    const style = (options?.styleInstruction || '').trim();
+    const promptText = style
+      ? `${style}\n\nDecí exactamente este texto (sin agregar ni quitar palabras):\n${cleaned}`
+      : cleaned;
+
+    try {
+      console.log(`🎙️ [${this.name}] Sintetizando voz emocional con ${modelToUse} (${voiceName})...`);
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: promptText }] }],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName }
+              }
+            }
+          }
+        }),
+        signal: AbortSignal.timeout(timeoutMs)
+      });
+
+      if (!response.ok) {
+        const errText = await response.text().catch(() => '');
+        const retryAfterMs =
+          parseRetryAfterMs(response.headers?.get?.('retry-after')) ??
+          parseRetryAfterFromErrorBody(errText);
+        throw new ProviderError(`HTTP ${response.status} en ${this.name} TTS: ${errText}`, {
+          provider: this.name,
+          statusCode: response.status,
+          isRateLimit: response.status === 429,
+          retryAfterMs
+        });
+      }
+
+      const data = (await response.json()) as any;
+      const parts: any[] = Array.isArray(data?.candidates?.[0]?.content?.parts)
+        ? data.candidates[0].content.parts
+        : [];
+      const audioPart = parts.find((p) => p?.inlineData?.data);
+      const b64 = audioPart?.inlineData?.data;
+      if (!b64 || typeof b64 !== 'string') {
+        const reason = data?.candidates?.[0]?.finishReason || 'empty_audio';
+        throw new ProviderError(`${this.name} TTS no devolvió audio (${reason})`, {
+          provider: this.name
+        });
+      }
+
+      const mimeType = String(audioPart?.inlineData?.mimeType || 'audio/wav');
+      const audioBuffer = Buffer.from(b64, 'base64');
+      const promptTokens = Number(data?.usageMetadata?.promptTokenCount ?? 0);
+      const candidateTokens = Number(data?.usageMetadata?.candidatesTokenCount ?? 0);
+      const thoughtTokens = Number(data?.usageMetadata?.thoughtsTokenCount ?? 0);
+      const completionTokens = candidateTokens + thoughtTokens;
+      const totalTokens = Number(data?.usageMetadata?.totalTokenCount ?? promptTokens + completionTokens);
+
+      return {
+        audioBuffer,
+        mimeType,
+        usage: { promptTokens, completionTokens, totalTokens }
+      };
+    } catch (err: any) {
+      if (err instanceof ProviderError) throw err;
+      if (err?.name === 'AbortError' || err?.name === 'TimeoutError') {
+        throw new ProviderError(`Timeout agotado (${Math.round(timeoutMs / 1000)}s) en ${this.name} TTS`, {
+          provider: this.name,
+          isTimeout: true
+        });
+      }
+      throw new ProviderError(err?.message || String(err), { provider: this.name });
+    }
   }
 }

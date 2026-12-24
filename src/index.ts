@@ -59,6 +59,7 @@ import {
   DEFAULT_VOICE_CONFIG,
   isPromptKey,
   type VoiceFxId,
+  type VoiceEngine,
   type SchedulerTargetAdapter
 } from './services/index.js';
 import { EventHandler } from './bot/event-handler.js';
@@ -132,9 +133,26 @@ const reminderRepo = new ReminderRepository(db);
 const memoryRepo = new MemoryRepository(db);
 const aiTelemetryRepo = new AITelemetryRepository(db);
 
-// 3. Configuración de Proveedores de IA (Groq primario gratis -> Gemini fallback con tope -> Embeddings locales $0)
+// 3. Configuración de Proveedores de IA (Groq -> Gemini Gratis -> Custom Gratis -> Gemini Pago -> Embeddings locales $0)
 const externalProvider = env.AI_API_KEY
-  ? new ExternalLLMProvider(env.AI_PROVIDER, env.AI_API_KEY, env.AI_MODEL, env.CONTEXT_WINDOW_MESSAGES)
+  ? new ExternalLLMProvider(
+      env.AI_PROVIDER,
+      env.AI_API_KEY,
+      env.AI_MODEL,
+      env.CONTEXT_WINDOW_MESSAGES,
+      undefined,
+      `External LLM (${env.AI_PROVIDER.toUpperCase()} · ${env.AI_ACCOUNT_LABEL})`
+    )
+  : undefined;
+const geminiFreeProvider = env.GEMINI_FREE_API_KEY
+  ? new GeminiProvider(
+      env.GEMINI_FREE_API_KEY,
+      env.GEMINI_FREE_MODEL,
+      env.GEMINI_FREE_FAST_MODEL,
+      env.GEMINI_EMBEDDING_MODEL,
+      env.CONTEXT_WINDOW_MESSAGES,
+      `Gemini Gratis (${env.GEMINI_FREE_ACCOUNT_LABEL})`
+    )
   : undefined;
 const geminiProvider = env.GEMINI_API_KEY
   ? new GeminiProvider(
@@ -142,7 +160,8 @@ const geminiProvider = env.GEMINI_API_KEY
       env.GEMINI_MODEL,
       env.GEMINI_FAST_MODEL,
       env.GEMINI_EMBEDDING_MODEL,
-      env.CONTEXT_WINDOW_MESSAGES
+      env.CONTEXT_WINDOW_MESSAGES,
+      `Gemini Pago (${env.GEMINI_ACCOUNT_LABEL})`
     )
   : undefined;
 const localEmbeddingProvider = new LocalEmbeddingProvider(256);
@@ -151,6 +170,7 @@ const metaAiProvider = new MetaAIProvider(env.META_AI_BRIDGE_URL, env.META_AI_TI
 // 4. Instanciación de Capa de Servicios
 const aiService = new AIService({
   externalProvider,
+  geminiFreeProvider,
   geminiProvider,
   localEmbeddingProvider,
   telemetryRepo: aiTelemetryRepo,
@@ -158,7 +178,13 @@ const aiService = new AIService({
   fastModel: env.AI_FAST_MODEL,
   geminiFastModel: env.GEMINI_FAST_MODEL,
   embeddingProvider: env.EMBEDDING_PROVIDER,
+  groqAccountLabel: env.AI_ACCOUNT_LABEL,
+  geminiAccountLabel: env.GEMINI_ACCOUNT_LABEL,
+  geminiFreeAccountLabel: env.GEMINI_FREE_ACCOUNT_LABEL,
   groqDailyMaxCalls: env.GROQ_DAILY_MAX_CALLS,
+  geminiFreeDailyMaxCalls: env.GEMINI_FREE_DAILY_MAX_CALLS,
+  geminiTtsModel: env.GEMINI_TTS_MODEL,
+  geminiTtsDailyMaxCalls: env.GEMINI_TTS_DAILY_MAX_CALLS,
   geminiFallbackEnabled: env.GEMINI_FALLBACK_ENABLED,
   geminiDailyMaxCalls: env.GEMINI_DAILY_MAX_CALLS,
   geminiEmbedDailyMaxCalls: env.GEMINI_EMBED_DAILY_MAX_CALLS,
@@ -220,6 +246,11 @@ function loadRuntimeConfig(): RuntimeBotConfig {
     aiModel: guardrailsService.getConfig('cfg_ai_model', env.AI_MODEL),
     aiFastModel: guardrailsService.getConfig('cfg_ai_fast_model', env.AI_FAST_MODEL),
     groqDailyMaxCalls: getNum('cfg_groq_daily_max_calls', env.GROQ_DAILY_MAX_CALLS),
+    geminiFreeModel: guardrailsService.getConfig('cfg_gemini_free_model', env.GEMINI_FREE_MODEL),
+    geminiFreeFastModel: guardrailsService.getConfig('cfg_gemini_free_fast_model', env.GEMINI_FREE_FAST_MODEL),
+    geminiFreeDailyMaxCalls: getNum('cfg_gemini_free_daily_max_calls', env.GEMINI_FREE_DAILY_MAX_CALLS),
+    geminiTtsModel: guardrailsService.getConfig('cfg_gemini_tts_model', env.GEMINI_TTS_MODEL),
+    geminiTtsDailyMaxCalls: getNum('cfg_gemini_tts_daily_max_calls', env.GEMINI_TTS_DAILY_MAX_CALLS),
     geminiModel: guardrailsService.getConfig('cfg_gemini_model', env.GEMINI_MODEL),
     geminiFastModel: guardrailsService.getConfig('cfg_gemini_fast_model', env.GEMINI_FAST_MODEL),
     geminiEmbeddingModel: guardrailsService.getConfig('cfg_gemini_embedding_model', env.GEMINI_EMBEDDING_MODEL),
@@ -244,7 +275,13 @@ function loadRuntimeConfig(): RuntimeBotConfig {
     chunkMaxMessages: getNum('cfg_chunk_max_messages', env.CHUNK_MAX_MESSAGES),
     chunkMaxChars: getNum('cfg_chunk_max_chars', env.CHUNK_MAX_CHARS),
     voiceEnabled: getBool('cfg_voice_enabled', DEFAULT_VOICE_CONFIG.voiceEnabled),
+    voiceEngine: ((): VoiceEngine => {
+      const v = guardrailsService.getConfig('cfg_voice_engine', DEFAULT_VOICE_CONFIG.voiceEngine);
+      return v === 'gemini' || v === 'edge' ? v : 'auto';
+    })(),
     voiceId: guardrailsService.getConfig('cfg_voice_id', DEFAULT_VOICE_CONFIG.voiceId),
+    geminiTtsVoice: guardrailsService.getConfig('cfg_gemini_tts_voice', env.GEMINI_TTS_VOICE),
+    geminiTtsStyle: guardrailsService.getConfig('cfg_gemini_tts_style', DEFAULT_VOICE_CONFIG.geminiTtsStyle),
     voiceFx: ((): VoiceFxId => {
       const v = guardrailsService.getConfig('cfg_voice_fx', DEFAULT_VOICE_CONFIG.voiceFx);
       return v === 'robot' || v === 'chipmunk' || v === 'giant' || v === 'radio' || v === 'alien'
@@ -269,26 +306,38 @@ function loadRuntimeConfig(): RuntimeBotConfig {
 
 let runtimeConfig = loadRuntimeConfig();
 
-const ttsService = new TtsService({
-  voiceEnabled: runtimeConfig.voiceEnabled,
-  voiceId: runtimeConfig.voiceId,
-  voiceFx: runtimeConfig.voiceFx,
-  voiceRate: runtimeConfig.voiceRate,
-  voicePitchHz: runtimeConfig.voicePitchHz,
-  voiceReplyToAudio: runtimeConfig.voiceReplyToAudio,
-  voiceTranscribeIncoming: runtimeConfig.voiceTranscribeIncoming,
-  voiceAllowExplicitRequest: runtimeConfig.voiceAllowExplicitRequest,
-  voiceRandomChancePct: runtimeConfig.voiceRandomChancePct,
-  voiceMaxChars: runtimeConfig.voiceMaxChars,
-  voiceAllowPaidApi: runtimeConfig.voiceAllowPaidApi,
-  voiceAdminBypassQuota: runtimeConfig.voiceAdminBypassQuota
-});
+const ttsService = new TtsService(
+  {
+    voiceEnabled: runtimeConfig.voiceEnabled,
+    voiceEngine: runtimeConfig.voiceEngine,
+    voiceId: runtimeConfig.voiceId,
+    geminiTtsVoice: runtimeConfig.geminiTtsVoice,
+    geminiTtsModel: runtimeConfig.geminiTtsModel,
+    geminiTtsStyle: runtimeConfig.geminiTtsStyle,
+    voiceFx: runtimeConfig.voiceFx,
+    voiceRate: runtimeConfig.voiceRate,
+    voicePitchHz: runtimeConfig.voicePitchHz,
+    voiceReplyToAudio: runtimeConfig.voiceReplyToAudio,
+    voiceTranscribeIncoming: runtimeConfig.voiceTranscribeIncoming,
+    voiceAllowExplicitRequest: runtimeConfig.voiceAllowExplicitRequest,
+    voiceRandomChancePct: runtimeConfig.voiceRandomChancePct,
+    voiceMaxChars: runtimeConfig.voiceMaxChars,
+    voiceAllowPaidApi: runtimeConfig.voiceAllowPaidApi,
+    voiceAdminBypassQuota: runtimeConfig.voiceAdminBypassQuota
+  },
+  (text, opts) => aiService.synthesizeEmotionalSpeech(text, opts)
+);
 
 // Aplicar overrides guardados en SQLite al iniciar
 aiService.updateRuntimeConfig({
   aiModel: runtimeConfig.aiModel,
   aiFastModel: runtimeConfig.aiFastModel,
   groqDailyMaxCalls: runtimeConfig.groqDailyMaxCalls,
+  geminiFreeModel: runtimeConfig.geminiFreeModel,
+  geminiFreeFastModel: runtimeConfig.geminiFreeFastModel,
+  geminiFreeDailyMaxCalls: runtimeConfig.geminiFreeDailyMaxCalls,
+  geminiTtsModel: runtimeConfig.geminiTtsModel,
+  geminiTtsDailyMaxCalls: runtimeConfig.geminiTtsDailyMaxCalls,
   geminiModel: runtimeConfig.geminiModel,
   geminiFastModel: runtimeConfig.geminiFastModel,
   geminiEmbeddingModel: runtimeConfig.geminiEmbeddingModel,
@@ -577,6 +626,11 @@ const statusServer = new StatusServer({
     guardrailsService.setConfig('cfg_ai_model', runtimeConfig.aiModel);
     guardrailsService.setConfig('cfg_ai_fast_model', runtimeConfig.aiFastModel);
     guardrailsService.setConfig('cfg_groq_daily_max_calls', String(runtimeConfig.groqDailyMaxCalls));
+    guardrailsService.setConfig('cfg_gemini_free_model', runtimeConfig.geminiFreeModel || env.GEMINI_FREE_MODEL);
+    guardrailsService.setConfig('cfg_gemini_free_fast_model', runtimeConfig.geminiFreeFastModel || env.GEMINI_FREE_FAST_MODEL);
+    guardrailsService.setConfig('cfg_gemini_free_daily_max_calls', String(runtimeConfig.geminiFreeDailyMaxCalls ?? env.GEMINI_FREE_DAILY_MAX_CALLS));
+    guardrailsService.setConfig('cfg_gemini_tts_model', runtimeConfig.geminiTtsModel || env.GEMINI_TTS_MODEL);
+    guardrailsService.setConfig('cfg_gemini_tts_daily_max_calls', String(runtimeConfig.geminiTtsDailyMaxCalls ?? env.GEMINI_TTS_DAILY_MAX_CALLS));
     guardrailsService.setConfig('cfg_gemini_model', runtimeConfig.geminiModel);
     guardrailsService.setConfig('cfg_gemini_fast_model', runtimeConfig.geminiFastModel);
     guardrailsService.setConfig('cfg_gemini_embedding_model', runtimeConfig.geminiEmbeddingModel);
@@ -598,7 +652,10 @@ const statusServer = new StatusServer({
     guardrailsService.setConfig('cfg_chunk_max_messages', String(runtimeConfig.chunkMaxMessages));
     guardrailsService.setConfig('cfg_chunk_max_chars', String(runtimeConfig.chunkMaxChars));
     guardrailsService.setConfig('cfg_voice_enabled', String(runtimeConfig.voiceEnabled));
+    guardrailsService.setConfig('cfg_voice_engine', runtimeConfig.voiceEngine || 'auto');
     guardrailsService.setConfig('cfg_voice_id', runtimeConfig.voiceId);
+    guardrailsService.setConfig('cfg_gemini_tts_voice', runtimeConfig.geminiTtsVoice || env.GEMINI_TTS_VOICE);
+    guardrailsService.setConfig('cfg_gemini_tts_style', runtimeConfig.geminiTtsStyle || '');
     guardrailsService.setConfig('cfg_voice_fx', runtimeConfig.voiceFx);
     guardrailsService.setConfig('cfg_voice_rate', String(runtimeConfig.voiceRate));
     guardrailsService.setConfig('cfg_voice_pitch_hz', String(runtimeConfig.voicePitchHz));
@@ -612,7 +669,11 @@ const statusServer = new StatusServer({
 
     ttsService.updateConfig({
       voiceEnabled: runtimeConfig.voiceEnabled,
+      voiceEngine: runtimeConfig.voiceEngine,
       voiceId: runtimeConfig.voiceId,
+      geminiTtsVoice: runtimeConfig.geminiTtsVoice,
+      geminiTtsModel: runtimeConfig.geminiTtsModel,
+      geminiTtsStyle: runtimeConfig.geminiTtsStyle,
       voiceFx: runtimeConfig.voiceFx,
       voiceRate: runtimeConfig.voiceRate,
       voicePitchHz: runtimeConfig.voicePitchHz,
@@ -630,6 +691,11 @@ const statusServer = new StatusServer({
       aiModel: runtimeConfig.aiModel,
       aiFastModel: runtimeConfig.aiFastModel,
       groqDailyMaxCalls: runtimeConfig.groqDailyMaxCalls,
+      geminiFreeModel: runtimeConfig.geminiFreeModel,
+      geminiFreeFastModel: runtimeConfig.geminiFreeFastModel,
+      geminiFreeDailyMaxCalls: runtimeConfig.geminiFreeDailyMaxCalls,
+      geminiTtsModel: runtimeConfig.geminiTtsModel,
+      geminiTtsDailyMaxCalls: runtimeConfig.geminiTtsDailyMaxCalls,
       geminiModel: runtimeConfig.geminiModel,
       geminiFastModel: runtimeConfig.geminiFastModel,
       geminiEmbeddingModel: runtimeConfig.geminiEmbeddingModel,
@@ -714,6 +780,12 @@ const statusServer = new StatusServer({
       events: aiTelemetryRepo.getRecentEvents(40, onlyIssues, sinceTs),
       groqTodayCalls: todayCalls.groqToday,
       groqDailyMaxCalls: runtimeConfig.groqDailyMaxCalls,
+      geminiFreeTodayCalls: todayCalls.geminiFreeToday,
+      geminiFreeDailyMaxCalls: runtimeConfig.geminiFreeDailyMaxCalls ?? env.GEMINI_FREE_DAILY_MAX_CALLS,
+      geminiTtsTodayCalls: todayCalls.geminiTtsToday,
+      geminiTtsDailyMaxCalls: runtimeConfig.geminiTtsDailyMaxCalls ?? env.GEMINI_TTS_DAILY_MAX_CALLS,
+      hasGeminiFree: aiService.hasGeminiFreeProvider,
+      accountLabels: aiService.getAccountLabels(),
       geminiTodayCalls: todayCalls.geminiChatToday,
       geminiDailyMaxCalls: runtimeConfig.geminiDailyMaxCalls,
       geminiEmbedTodayCalls: todayCalls.geminiEmbedToday,
@@ -747,13 +819,17 @@ const statusServer = new StatusServer({
     return aiService.testCustomProvider(rec);
   },
   previewTts: async (input) => {
-    const { oggBuffer } = await ttsService.synthesizeWhatsAppVoiceNote(input.text, {
+    const { oggBuffer, engineUsed } = await ttsService.synthesizeWhatsAppVoiceNote(input.text, {
+      voiceEngine: input.voiceEngine,
       voiceId: input.voiceId,
+      geminiTtsVoice: input.geminiTtsVoice,
+      geminiTtsModel: input.geminiTtsModel,
+      geminiTtsStyle: input.geminiTtsStyle,
       voiceFx: input.voiceFx,
       voiceRate: input.voiceRate,
       voicePitchHz: input.voicePitchHz
     });
-    return oggBuffer;
+    return { oggBuffer, engineUsed };
   },
   getUserInteractions: () => guardrailsService.getUserInteractionsOverview(),
   setUserSocialLimit: (input) =>
@@ -898,6 +974,7 @@ const statusServer = new StatusServer({
   getLogs: ({ type, lines }) => {
     const extraSecrets = [
       env.AI_API_KEY,
+      env.GEMINI_FREE_API_KEY,
       env.GEMINI_API_KEY,
       env.DASHBOARD_TOKEN,
       env.SIGASTRA_API_KEY,
@@ -921,8 +998,9 @@ console.log(`🤖 INICIANDO "${character.displayName.toUpperCase()}" v${CURRENT_
 console.log('======================================================');
 console.log(`🎯 TARGET_GROUP_JID:     ${env.TARGET_GROUP_JID || '(Escuchando grupos autorizados)'}`);
 console.log(`⏰ TIMEZONE:             ${env.TIMEZONE}`);
-console.log(`🌐 Proveedor primario:   ${env.AI_PROVIDER.toUpperCase()} / ${env.AI_MODEL} (${env.AI_API_KEY ? '✅ OK' : '❌ Sin Key'})`);
-console.log(`✨ Fallback Gemini:      ${env.GEMINI_MODEL} / ${env.GEMINI_FAST_MODEL} (${env.GEMINI_API_KEY ? '✅ OK' : '⚠️ Sin Key (FTS5 only)'})`);
+console.log(`🌐 Proveedor primario:   ${env.AI_PROVIDER.toUpperCase()} [${env.AI_ACCOUNT_LABEL}] / ${env.AI_MODEL} (${env.AI_API_KEY ? '✅ OK' : '❌ Sin Key'})`);
+console.log(`🎁 Gemini Gratis/Voz:    [${env.GEMINI_FREE_ACCOUNT_LABEL}] ${env.GEMINI_FREE_MODEL} + TTS ${env.GEMINI_TTS_MODEL} (${env.GEMINI_FREE_API_KEY ? '✅ OK' : '⚠️ Sin Key'})`);
+console.log(`✨ Fallback Gemini Pago: [${env.GEMINI_ACCOUNT_LABEL}] ${env.GEMINI_MODEL} / ${env.GEMINI_FAST_MODEL} (${env.GEMINI_API_KEY ? '✅ OK' : '⚠️ Sin Key (FTS5 only)'})`);
 console.log(`🧠 Meta AI Bridge:       utilidades=${env.META_AI_UTILITY_TASKS}, chatFallback=${env.META_AI_FALLBACK_CHAT}`);
 console.log(`📰 Noticias a las 08:00: ${env.MORNING_NEWS_ENABLED ? 'activadas' : 'desactivadas (solo /noticias)'}`);
 console.log(`🧪 DRY_RUN:              ${env.DRY_RUN}`);
@@ -991,8 +1069,8 @@ async function announceChangelogIfNeeded(targetGroupJids?: string[]): Promise<vo
 }
 
 // Validación de arranque: al menos un proveedor de IA debe estar disponible
-if (!env.AI_API_KEY && !env.GEMINI_API_KEY && !(env.META_AI_FALLBACK_CHAT && metaAiProvider.isConfigured)) {
-  console.error('❌ ERROR FATAL: Configurá AI_API_KEY (Groq) o GEMINI_API_KEY en .env.');
+if (!env.AI_API_KEY && !env.GEMINI_FREE_API_KEY && !env.GEMINI_API_KEY && !(env.META_AI_FALLBACK_CHAT && metaAiProvider.isConfigured)) {
+  console.error('❌ ERROR FATAL: Configurá AI_API_KEY (Groq), GEMINI_FREE_API_KEY o GEMINI_API_KEY en .env.');
   process.exit(1);
 }
 

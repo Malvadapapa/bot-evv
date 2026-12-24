@@ -33,6 +33,7 @@ export function sanitizeSensitiveText(text: string, extraSecrets: string[] = [])
   out = out
     .replace(/\bgsk_[A-Za-z0-9_-]{10,}\b/g, '[REDACTED_GROQ_KEY]')
     .replace(/\bAIza[A-Za-z0-9_-]{10,}\b/g, '[REDACTED_GEMINI_KEY]')
+    .replace(/\bAQ\.[A-Za-z0-9_-]{10,}\b/g, '[REDACTED_GOOGLE_KEY]')
     .replace(/\bsk-[A-Za-z0-9_-]{10,}\b/g, '[REDACTED_API_KEY]')
     .replace(/\b(Bearer\s+)[A-Za-z0-9._-]{8,}/gi, '$1[REDACTED_TOKEN]')
     .replace(/([?&](?:token|key|api_key)=)[^&\s"'<>]+/gi, '$1[REDACTED]');
