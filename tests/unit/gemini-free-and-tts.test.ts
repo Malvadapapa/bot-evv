@@ -235,4 +235,106 @@ test('Gemini Free Fallback (cristian.poul), Emotional TTS & AQ Key Redaction', a
     assert.ok(!clean.includes('FakeTestKey1234567890'));
     assert.ok(clean.includes('[REDACTED'));
   });
+
+  await t.test('6. Free custom provider (openrouter_free) handles summary and utility before paid Gemini with $0 cost', async () => {
+    const db = Database.createInMemory();
+    const telemetryRepo = new AITelemetryRepository(db);
+    let paidCalls = 0;
+    let orFetchCalls = 0;
+
+    const mockGroq = {
+      name: 'External LLM (GROQ · cristian.v62)',
+      isConfigured: true,
+      defaultModel: 'qwen/qwen3.8-27b',
+      generateReplyWithMeta: async () => {
+        throw new ProviderError('HTTP 429 rate limit', {
+          provider: 'groq',
+          statusCode: 429,
+          isRateLimit: true,
+          retryAfterMs: 60_000
+        });
+      },
+      generateReply: async () => ''
+    };
+
+    const mockGeminiPaid = {
+      name: 'Gemini Pago (cristian.v62)',
+      isConfigured: true,
+      defaultModel: 'gemini-3.1-flash-lite',
+      defaultFastModel: 'gemini-3.1-flash-lite',
+      defaultEmbeddingModel: 'gemini-embedding-001',
+      generateReplyWithMeta: async () => {
+        paidCalls++;
+        return { text: 'paid', usage: { promptTokens: 20, completionTokens: 10, totalTokens: 30 } };
+      },
+      generateReply: async () => 'paid'
+    };
+
+    const aiService = new AIService({
+      externalProvider: mockGroq as any,
+      geminiProvider: mockGeminiPaid as any,
+      telemetryRepo,
+      geminiDailyMaxCalls: 25,
+      groqRetryDelayMs: 0
+    });
+
+    aiService.setCustomProviders([
+      {
+        id: 'openrouter_free',
+        name: 'OpenRouter Gratis (cristian.v62)',
+        kind: 'openai_compatible',
+        capability: 'chat',
+        baseUrl: 'https://openrouter.ai/api/v1/chat/completions',
+        apiKey: 'sk-or-v1-fake-test-key-000000',
+        model: 'openrouter/free',
+        fastModel: 'openrouter/free',
+        dailyMaxCalls: 50,
+        priority: 10,
+        isPaid: false,
+        enabled: true,
+        color: '#06b6d4',
+        createdAt: Date.now(),
+        updatedAt: Date.now()
+      }
+    ]);
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      orFetchCalls++;
+      const text =
+        orFetchCalls === 1
+          ? 'Resumen desde OpenRouter gratis'
+          : 'Buen dia banda linda a arrancar con mate';
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: text } }],
+          usage: { prompt_tokens: 15, completion_tokens: 10, total_tokens: 25 }
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as typeof fetch;
+
+    try {
+      const sum = await aiService.generateIncrementalSummary(
+        null,
+        [{ id: 'm1', groupJid: 'g1@g.us', senderJid: 'u1@s.whatsapp.net', senderName: 'Ana', content: 'hola', timestamp: Date.now() }],
+        0,
+        { allowPaidFallback: false }
+      );
+      assert.strictEqual(sum, 'Resumen desde OpenRouter gratis');
+
+      const greeting = await aiService.generateDynamicMorningGreeting();
+      assert.match(greeting, /Buen dia/);
+
+      assert.strictEqual(orFetchCalls, 2);
+      assert.strictEqual(paidCalls, 0);
+
+      const summary = telemetryRepo.getSummary(0);
+      assert.strictEqual(summary.byProvider.openrouter_free.calls, 2);
+      assert.strictEqual(summary.byProvider.openrouter_free.estimatedCostUsd, 0);
+    } finally {
+      globalThis.fetch = originalFetch;
+      db.close();
+    }
+  });
 });

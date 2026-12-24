@@ -4,6 +4,17 @@ Todas las novedades, mejoras y correcciones del bot de WhatsApp para grupos.
 
 ---
 
+## [v2.5.1] - 2026-12-24
+### ✨ Novedades y Mejoras
+- **Auto-registro de OpenRouter Gratuito (`OPENROUTER_API_KEY`):** Se registra automáticamente como `openrouter_free` en `ai_custom_providers` (etiquetado con `OPENROUTER_ACCOUNT_LABEL`, default `cristian.v62`) respetando cambios manuales del panel si ya existe.
+- **Cobertura ampliada de proveedores custom gratis:** Ahora también cubren `/resumen` (`summary`) y tareas cortas (`utility`) antes de tocar Gemini pago.
+
+### 🔧 Correcciones
+- `testCustomProvider` y `runUtilityTask` elevan el piso de `maxTokens` a `256` para evitar respuestas vacías en modelos de razonamiento de `openrouter/free`.
+- Agregada `OPENROUTER_API_KEY` a la sanitización de logs en `index.ts` y `.github/workflows/diagnose-vps.yml`.
+
+---
+
 ## [v2.5.0] - 2026-12-24
 ### ✨ Novedades y Mejoras
 - **Respaldo Gemini Gratuito dedicado (`GEMINI_FREE_API_KEY`):** Nueva cadena de prioridad `Groq → Gemini Gratis → Custom Gratis → Gemini Pago → Meta AI` en chat, router JSON, `memory_extract`, `/resumen` y utilidades.

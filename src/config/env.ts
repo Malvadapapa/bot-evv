@@ -39,6 +39,12 @@ const envSchema = z.object({
   GEMINI_TTS_VOICE: z.string().default('Puck'),
   GEMINI_TTS_DAILY_MAX_CALLS: z.coerce.number().min(0).max(500).default(15),
 
+  // Free OpenRouter Account (Auto-seeded into custom providers as free fallback)
+  OPENROUTER_API_KEY: z.string().default(''),
+  OPENROUTER_ACCOUNT_LABEL: z.string().default('cristian.v62'),
+  OPENROUTER_MODEL: z.string().default('openrouter/free'),
+  OPENROUTER_DAILY_MAX_CALLS: z.coerce.number().min(0).max(5000).default(50),
+
   // Secondary AI Provider & Embeddings (Google Gemini PAID API - cheapest live default)
   GEMINI_API_KEY: z.string().default(''),
   GEMINI_ACCOUNT_LABEL: z.string().default('cristian.v62'),

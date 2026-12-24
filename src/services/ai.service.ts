@@ -933,7 +933,7 @@ export class AIService {
     try {
       const out = await tempProvider.generateReplyWithMeta('Respondé solo: OK', [], {
         systemPrompt: 'Respondé OK.',
-        maxTokens: 16,
+        maxTokens: 256,
         temperature: 0,
         timeoutMs: 12000
       });
@@ -1926,6 +1926,45 @@ export class AIService {
       }
     }
 
+    for (const rec of this.customProviders.filter(
+      (p) => !p.isPaid && p.capability === 'chat' && p.kind === 'openai_compatible'
+    )) {
+      if (!this.canUseCustomProvider(rec, 'utility')) continue;
+      const inst = this.customChatInstances.get(rec.id)!;
+      const t0 = Date.now();
+      try {
+        const res = await this.invokeProvider(inst, prompt, [], {
+          maxTokens: Math.max(options?.maxTokens ?? 250, 256)
+        });
+        this.logTelemetry({
+          task: 'utility',
+          provider: rec.id,
+          model: rec.model,
+          status: 'ok',
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          promptTokens: res.usage.promptTokens,
+          completionTokens: res.usage.completionTokens,
+          totalTokens: res.usage.totalTokens,
+          latencyMs: Date.now() - t0
+        });
+        if (res.text && res.text.trim().length > 0) return res.text.trim();
+      } catch (err: any) {
+        const status = classifyErrorStatus(err);
+        fallbackReason = fallbackReason || `${rec.id}:${status}`;
+        this.logTelemetry({
+          task: 'utility',
+          provider: rec.id,
+          model: rec.model,
+          status,
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          latencyMs: Date.now() - t0,
+          errorMessage: err?.message || String(err)
+        });
+      }
+    }
+
     if (this.canUseGemini('utility')) {
       const gModel = this.geminiProvider!.defaultModel;
       const t0 = Date.now();
@@ -1970,13 +2009,17 @@ export class AIService {
     options?: { allowPaidFallback?: boolean }
   ): Promise<string> {
     const allowPaidFallback = options?.allowPaidFallback !== false;
+    const hasFreeCustomChat = this.customProviders.some(
+      (p) => p.enabled && p.capability === 'chat' && !p.isPaid && this.customChatInstances.has(p.id)
+    );
     if (
       !this.externalProvider?.isConfigured &&
       !this.geminiFreeProvider?.isConfigured &&
+      !hasFreeCustomChat &&
       (!allowPaidFallback || !this.geminiProvider?.isConfigured)
     ) {
       throw new Error(
-        'El comando /resumen requiere configurar una API Key externa (AI_API_KEY, GEMINI_FREE_API_KEY o GEMINI_API_KEY) en .env.'
+        'El comando /resumen requiere configurar una API Key externa (AI_API_KEY, GEMINI_FREE_API_KEY, OPENROUTER_API_KEY o GEMINI_API_KEY) en .env.'
       );
     }
 
@@ -2087,6 +2130,47 @@ Máximo 1800 caracteres. Si actualizás un resumen previo, fusioná temas repeti
           errorMessage: `[${this.geminiFreeAccountLabel}] ${err?.message || String(err)}`
         });
         errors.push(`${this.geminiFreeProvider!.name}: ${err?.message || err}`);
+      }
+    }
+
+    for (const rec of this.customProviders.filter(
+      (p) => !p.isPaid && p.capability === 'chat' && p.kind === 'openai_compatible'
+    )) {
+      if (!this.canUseCustomProvider(rec, 'summary')) continue;
+      const inst = this.customChatInstances.get(rec.id)!;
+      const t0 = Date.now();
+      try {
+        const res = await this.invokeProvider(inst, prompt, [], {
+          maxTokens: 950,
+          systemPrompt
+        });
+        this.logTelemetry({
+          task: 'summary',
+          provider: rec.id,
+          model: rec.model,
+          status: 'ok',
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          promptTokens: res.usage.promptTokens,
+          completionTokens: res.usage.completionTokens,
+          totalTokens: res.usage.totalTokens,
+          latencyMs: Date.now() - t0
+        });
+        return res.text.trim();
+      } catch (err: any) {
+        const status = classifyErrorStatus(err);
+        fallbackReason = fallbackReason || `${rec.id}:${status}`;
+        this.logTelemetry({
+          task: 'summary',
+          provider: rec.id,
+          model: rec.model,
+          status,
+          isFallback: Boolean(fallbackReason),
+          fallbackFrom: fallbackReason,
+          latencyMs: Date.now() - t0,
+          errorMessage: err?.message || String(err)
+        });
+        errors.push(`${rec.name}: ${err?.message || err}`);
       }
     }
 

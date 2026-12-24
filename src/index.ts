@@ -227,6 +227,32 @@ const guardrailsService = new GuardrailsService(guardrailsRepo, {
 const promptConfigService = new PromptConfigService(guardrailsService);
 aiService.setPromptConfigService(promptConfigService);
 const customProviderRepo = new CustomProviderRepository(db);
+if (env.OPENROUTER_API_KEY.trim()) {
+  const orKey = env.OPENROUTER_API_KEY.trim();
+  const existingOr = customProviderRepo.getById('openrouter_free');
+  if (!existingOr) {
+    customProviderRepo.upsert({
+      id: 'openrouter_free',
+      name: `OpenRouter Gratis (${env.OPENROUTER_ACCOUNT_LABEL})`,
+      kind: 'openai_compatible',
+      capability: 'chat',
+      baseUrl: 'https://openrouter.ai/api/v1/chat/completions',
+      apiKey: orKey,
+      model: env.OPENROUTER_MODEL,
+      fastModel: env.OPENROUTER_MODEL,
+      dailyMaxCalls: env.OPENROUTER_DAILY_MAX_CALLS,
+      priority: 10,
+      isPaid: false,
+      enabled: true,
+      color: '#06b6d4'
+    });
+  } else if (existingOr.apiKey !== orKey) {
+    customProviderRepo.upsert({
+      ...existingOr,
+      apiKey: orKey
+    });
+  }
+}
 aiService.setCustomProviders(customProviderRepo.listAll());
 const holidayService = new HolidayService(jobExecutionRepo, aiService, env.TIMEZONE, promptConfigService);
 
@@ -976,6 +1002,7 @@ const statusServer = new StatusServer({
       env.AI_API_KEY,
       env.GEMINI_FREE_API_KEY,
       env.GEMINI_API_KEY,
+      env.OPENROUTER_API_KEY,
       env.DASHBOARD_TOKEN,
       env.SIGASTRA_API_KEY,
       ...customProviderRepo.listAll().map((p) => p.apiKey)
@@ -1000,6 +1027,7 @@ console.log(`🎯 TARGET_GROUP_JID:     ${env.TARGET_GROUP_JID || '(Escuchando g
 console.log(`⏰ TIMEZONE:             ${env.TIMEZONE}`);
 console.log(`🌐 Proveedor primario:   ${env.AI_PROVIDER.toUpperCase()} [${env.AI_ACCOUNT_LABEL}] / ${env.AI_MODEL} (${env.AI_API_KEY ? '✅ OK' : '❌ Sin Key'})`);
 console.log(`🎁 Gemini Gratis/Voz:    [${env.GEMINI_FREE_ACCOUNT_LABEL}] ${env.GEMINI_FREE_MODEL} + TTS ${env.GEMINI_TTS_MODEL} (${env.GEMINI_FREE_API_KEY ? '✅ OK' : '⚠️ Sin Key'})`);
+console.log(`🔀 OpenRouter Gratis:    [${env.OPENROUTER_ACCOUNT_LABEL}] ${env.OPENROUTER_MODEL} (${env.OPENROUTER_API_KEY ? '✅ OK' : '⚠️ Sin Key'})`);
 console.log(`✨ Fallback Gemini Pago: [${env.GEMINI_ACCOUNT_LABEL}] ${env.GEMINI_MODEL} / ${env.GEMINI_FAST_MODEL} (${env.GEMINI_API_KEY ? '✅ OK' : '⚠️ Sin Key (FTS5 only)'})`);
 console.log(`🧠 Meta AI Bridge:       utilidades=${env.META_AI_UTILITY_TASKS}, chatFallback=${env.META_AI_FALLBACK_CHAT}`);
 console.log(`📰 Noticias a las 08:00: ${env.MORNING_NEWS_ENABLED ? 'activadas' : 'desactivadas (solo /noticias)'}`);

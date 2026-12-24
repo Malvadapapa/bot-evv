@@ -12,21 +12,34 @@ export interface ReleaseNote {
 }
 
 export const CURRENT_VERSION: ReleaseNote = {
-  version: '2.5.0',
+  version: '2.5.1',
   date: '24/12/2026',
-  title: 'Cuenta Gemini gratuita para respaldo y voz con emociones (Gemini Flash TTS)',
+  title: 'Respaldo gratuito OpenRouter auto-registrado y cobertura en resúmenes/utilidades',
   broadcast: true,
   highlights: [
-    'Mequetrefe ahora suma voz con emociones reales en español argentino/cordobés vía Gemini Flash TTS (gemini-3.8-flash-lite-tts), con detección automática del ánimo del mensaje y fallback automático a Microsoft Edge Neural',
-    'Nueva cuenta Gemini gratuita dedicada como respaldo sin costo antes de tocar Gemini pago: refuerza chat, router, /resumen, utilidades y extracción de memoria',
-    'Etiquetas claras de cuenta en logs, telemetría y Observabilidad IA (Groq/Gemini Pago vs Gemini Gratis), más nueva tarjeta semáforo, línea teal en el Run Chart y controles de voz en la pestaña "Voz y Audios"'
+    'Soporte declarativo de OPENROUTER_API_KEY en .env con auto-registro en el panel (OpenRouter Gratis · cristian.v62) y su propia tarjeta semáforo + línea cyan en el Run Chart',
+    'Los proveedores custom gratuitos ahora también respaldan /resumen y utilidades cortas (saludo matutino, cumples, inactividad) antes de recurrir a Gemini pago'
   ],
   fixes: [
-    'Redacción automática de claves de Google AQ.* en logs de diagnóstico y workflow de GitHub Actions'
+    'Aumentado maxTokens a 256 en el botón de prueba de proveedores custom y utilidades para compatibilidad con modelos de razonamiento en openrouter/free',
+    'Redacción automática de OPENROUTER_API_KEY en el workflow de diagnóstico del VPS'
   ]
 };
 
 export const CHANGELOG_HISTORY: ReleaseNote[] = [
+  {
+    version: '2.5.0',
+    date: '24/12/2026',
+    title: 'Cuenta Gemini gratuita para respaldo y voz con emociones (Gemini Flash TTS)',
+    highlights: [
+      'Mequetrefe ahora suma voz con emociones reales en español argentino/cordobés vía Gemini Flash TTS (gemini-3.8-flash-lite-tts), con detección automática del ánimo del mensaje y fallback automático a Microsoft Edge Neural',
+      'Nueva cuenta Gemini gratuita dedicada como respaldo sin costo antes de tocar Gemini pago: refuerza chat, router, /resumen, utilidades y extracción de memoria',
+      'Etiquetas claras de cuenta en logs, telemetría y Observabilidad IA (Groq/Gemini Pago vs Gemini Gratis), más nueva tarjeta semáforo, línea teal en el Run Chart y controles de voz en la pestaña "Voz y Audios"'
+    ],
+    fixes: [
+      'Redacción automática de claves de Google AQ.* en logs de diagnóstico y workflow de GitHub Actions'
+    ]
+  },
   {
     version: '2.4.1',
     date: '24/12/2026',
