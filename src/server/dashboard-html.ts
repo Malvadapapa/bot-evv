@@ -983,6 +983,7 @@ export function renderMainDashboardHtml(params: {
               <label class="field" for="summaryIdleMinutes"><span>Silencio mín. (min)</span><input type="number" id="summaryIdleMinutes" min="2" max="120" /></label>
               <label class="field" for="chunkMaxMessages"><span>Máx. msgs/tramo</span><input type="number" id="chunkMaxMessages" min="10" max="80" /></label>
               <label class="field" for="chunkMaxChars"><span>Máx. chars/tramo</span><input type="number" id="chunkMaxChars" min="2000" max="15000" /></label>
+              <label class="field" for="memoryDailyMaxCalls"><span>Tope memoria RAG / día</span><input type="number" id="memoryDailyMaxCalls" min="0" max="100" /></label>
             </div>
             <div id="test-results" class="probe-list hidden"></div>
           </div>
@@ -1258,6 +1259,7 @@ export function renderMainDashboardHtml(params: {
               <div class="actions">
                 <button id="btn-mem-sync-local" class="btn secondary small-btn" type="button">Completar Local ($0)</button>
                 <button id="btn-mem-sync-gemini" class="btn secondary small-btn" type="button">Completar Gemini</button>
+                <button id="btn-mem-advance-cursor" class="btn secondary small-btn" type="button">⏩ Adelantar cursor a hoy</button>
               </div>
             </div>
           </div>
@@ -2136,6 +2138,9 @@ export function renderMainDashboardHtml(params: {
           document.getElementById('summaryIdleMinutes').value = cfg.summaryIdleMinutes ?? 10;
           document.getElementById('chunkMaxMessages').value = cfg.chunkMaxMessages ?? 35;
           document.getElementById('chunkMaxChars').value = cfg.chunkMaxChars ?? 5500;
+          if (document.getElementById('memoryDailyMaxCalls')) {
+            document.getElementById('memoryDailyMaxCalls').value = cfg.memoryDailyMaxCalls ?? 6;
+          }
           meta.textContent = 'Groq: ' + (mod.groqModels?.length || 0) + ' · Gemini: ' + (mod.geminiModels?.length || 0) + ' · Embeddings: ' + (mod.geminiEmbeddingModels?.length || 0);
           if (mod.warnings && mod.warnings.length > 0) {
             warnBox.textContent = mod.warnings.join(' | ');
@@ -2171,7 +2176,8 @@ export function renderMainDashboardHtml(params: {
           idleProcessingEnabled: document.getElementById('idleProcessingEnabled').checked,
           summaryIdleMinutes: Number(document.getElementById('summaryIdleMinutes').value),
           chunkMaxMessages: Number(document.getElementById('chunkMaxMessages').value),
-          chunkMaxChars: Number(document.getElementById('chunkMaxChars').value)
+          chunkMaxChars: Number(document.getElementById('chunkMaxChars').value),
+          memoryDailyMaxCalls: Number(document.getElementById('memoryDailyMaxCalls').value)
         };
         try {
           const res = await fetch('/api/config', {
@@ -3206,6 +3212,27 @@ export function renderMainDashboardHtml(params: {
       loadMemoriesFn = loadMemories;
       document.getElementById('mem-search').addEventListener('input', renderMemoriesTable);
       document.getElementById('btn-refresh-memories').addEventListener('click', loadMemories);
+      const btnAdvCursor = document.getElementById('btn-mem-advance-cursor');
+      if (btnAdvCursor) {
+        btnAdvCursor.addEventListener('click', async () => {
+          try {
+            const res = await fetch('/api/memories/advance-cursor', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+              body: JSON.stringify({})
+            });
+            const data = await res.json();
+            if (res.ok) {
+              const count = Array.isArray(data.updatedGroups) ? data.updatedGroups.length : 0;
+              showToast('Cursor RAG adelantado al momento actual para ' + count + ' grupo(s)', 'ok');
+            } else {
+              showToast('Error adelantando cursor: ' + (data.error || 'desconocido'), 'err');
+            }
+          } catch {
+            showToast('Error de red adelantando cursor RAG', 'err');
+          }
+        });
+      }
       document.getElementById('memory-form').addEventListener('submit', async (e) => {
         e.preventDefault();
         const res = await fetch('/api/memories', {

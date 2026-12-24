@@ -12,21 +12,33 @@ export interface ReleaseNote {
 }
 
 export const CURRENT_VERSION: ReleaseNote = {
-  version: '2.5.1',
+  version: '2.5.2',
   date: '24/12/2026',
-  title: 'Respaldo gratuito OpenRouter auto-registrado y cobertura en resúmenes/utilidades',
+  title: 'Control de tope diario RAG y adelanto de cursor desde el panel web',
   broadcast: true,
   highlights: [
-    'Soporte declarativo de OPENROUTER_API_KEY en .env con auto-registro en el panel (OpenRouter Gratis · cristian.v62) y su propia tarjeta semáforo + línea cyan en el Run Chart',
-    'Los proveedores custom gratuitos ahora también respaldan /resumen y utilidades cortas (saludo matutino, cumples, inactividad) antes de recurrir a Gemini pago'
+    'Nuevo campo "Tope memoria RAG / día" en Modelos IA y RAG para ajustar el presupuesto diario de extracción en caliente sin tocar el .env',
+    'Nuevo botón "Adelantar cursor a hoy" en la pestaña Memoria RAG para saltear backlogs históricos antiguos en 1 clic'
   ],
   fixes: [
-    'Aumentado maxTokens a 256 en el botón de prueba de proveedores custom y utilidades para compatibilidad con modelos de razonamiento en openrouter/free',
-    'Redacción automática de OPENROUTER_API_KEY en el workflow de diagnóstico del VPS'
+    'META_AI_UTILITY_TASKS desactivado por defecto en .env.example para evitar errores de conexión cuando meta-ai-bridge está apagado'
   ]
 };
 
 export const CHANGELOG_HISTORY: ReleaseNote[] = [
+  {
+    version: '2.5.1',
+    date: '24/12/2026',
+    title: 'Respaldo gratuito OpenRouter auto-registrado y cobertura en resúmenes/utilidades',
+    highlights: [
+      'Soporte declarativo de OPENROUTER_API_KEY en .env con auto-registro en el panel (OpenRouter Gratis · cristian.v62) y su propia tarjeta semáforo + línea cyan en el Run Chart',
+      'Los proveedores custom gratuitos ahora también respaldan /resumen y utilidades cortas (saludo matutino, cumples, inactividad) antes de recurrir a Gemini pago'
+    ],
+    fixes: [
+      'Aumentado maxTokens a 256 en el botón de prueba de proveedores custom y utilidades para compatibilidad con modelos de razonamiento en openrouter/free',
+      'Redacción automática de OPENROUTER_API_KEY en el workflow de diagnóstico del VPS'
+    ]
+  },
   {
     version: '2.5.0',
     date: '24/12/2026',

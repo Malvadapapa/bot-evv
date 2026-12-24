@@ -4,6 +4,16 @@ Todas las novedades, mejoras y correcciones del bot de WhatsApp para grupos.
 
 ---
 
+## [v2.5.2] - 2026-12-24
+### ✨ Novedades y Mejoras
+- **Tope diario RAG editable en caliente:** Agregado el campo **`Tope memoria RAG / día`** (`memoryDailyMaxCalls`) en **Modelos IA y RAG**.
+- **Botón `Adelantar cursor a hoy` en Memoria RAG:** Permite saltar mensajes históricos antiguos vía `POST /api/memories/advance-cursor` con 1 clic.
+
+### 🔧 Ajustes
+- Sincronizado `.env.example` con `META_AI_UTILITY_TASKS=false` por defecto para evitar errores `fetch failed` cuando `meta-ai-bridge` no está levantado.
+
+---
+
 ## [v2.5.1] - 2026-12-24
 ### ✨ Novedades y Mejoras
 - **Auto-registro de OpenRouter Gratuito (`OPENROUTER_API_KEY`):** Se registra automáticamente como `openrouter_free` en `ai_custom_providers` (etiquetado con `OPENROUTER_ACCOUNT_LABEL`, default `cristian.v62`) respetando cambios manuales del panel si ya existe.
